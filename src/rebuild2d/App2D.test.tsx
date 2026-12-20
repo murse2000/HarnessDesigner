@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App2D from "./App2D";
+import { setLocale } from "./i18n";
 
 function addConnector(name: string, pinCount: number) {
   fireEvent.click(screen.getByRole("button", { name: "부품 추가" }));
@@ -23,7 +24,12 @@ function dragTreeItem(source: HTMLElement, target: HTMLElement, targetY: number)
 describe("새 2D 편집 화면", () => {
   beforeEach(() => {
     installLocalStorage();
+    setLocale("ko");
     Object.defineProperty(document, "elementFromPoint", { configurable: true, value: vi.fn(() => null) });
+  });
+
+  afterEach(() => {
+    setLocale("ko");
   });
 
   it("용지 기준 PDF와 인쇄 명령을 제공한다", () => {
@@ -544,17 +550,17 @@ describe("새 2D 편집 화면", () => {
     expect(screen.getByTestId("connector-J1")).toHaveAttribute("transform", "translate(100 100)");
   });
 
-  it("상단 STEP 버튼에서 메인 도면용 STEP 편집기를 연다", () => {
+  it("상단 STEP 버튼에서 메인 도면용 STEP 편집기를 연다", async () => {
     render(<App2D />);
     fireEvent.click(screen.getByRole("button", { name: "STEP" }));
-    expect(screen.getByRole("dialog", { name: "STEP 도면 객체 편집기" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "STEP 도면 객체 편집기" })).toBeInTheDocument();
     expect(screen.getByText("STEP 각도와 표면 색상을 정한 뒤 투영 객체를 도면에 추가합니다.")).toBeInTheDocument();
   });
 
   it("메인 도면의 STEP 객체를 다시 열어 수정하고 배치 크기는 유지한다", async () => {
     render(<App2D />);
     fireEvent.click(screen.getByRole("button", { name: "STEP" }));
-    const editor = screen.getByRole("dialog", { name: "STEP 도면 객체 편집기" });
+    const editor = await screen.findByRole("dialog", { name: "STEP 도면 객체 편집기" });
     const dxf = new File([`0\nSECTION\n2\nENTITIES\n0\nLINE\n8\nOUTLINE\n10\n0\n20\n0\n11\n40\n21\n20\n0\nENDSEC\n0\nEOF`], "edit-step.dxf");
     fireEvent.change(editor.querySelector("input[type=file]")!, { target: { files: [dxf] } });
     await screen.findByText("edit-step.dxf · 형상 1개");
@@ -567,7 +573,7 @@ describe("새 2D 편집 화면", () => {
     fireEvent.change(screen.getByLabelText("높이"), { target: { value: "95" } });
 
     fireEvent.click(screen.getByRole("button", { name: "STEP 도면 수정" }));
-    expect(screen.getByRole("button", { name: "도면 수정 적용" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "도면 수정 적용" })).toBeInTheDocument();
     expect(screen.getByText("edit-step.dxf · 형상 1개")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "도면 수정 적용" }));
 
@@ -575,6 +581,74 @@ describe("새 2D 편집 화면", () => {
     expect(screen.getByLabelText("너비")).toHaveValue(210);
     expect(screen.getByLabelText("높이")).toHaveValue(95);
     expect(screen.getByText("STEP 투영 객체를 수정했습니다.")).toBeInTheDocument();
+  });
+
+  it("환경설정에서 UI 언어를 영어로 바꾸면 편집기 문구가 즉시 전환된다", () => {
+    render(<App2D />);
+    fireEvent.click(screen.getByRole("button", { name: "환경설정" }));
+    const dialog = screen.getByRole("dialog", { name: "환경설정" });
+    fireEvent.change(within(dialog).getByLabelText("언어"), { target: { value: "en" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "적용" }));
+
+    expect(screen.getByRole("button", { name: "New project" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Parts Library" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByText("Empty 2D drawing")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const englishDialog = screen.getByRole("dialog", { name: "Settings" });
+    expect(within(englishDialog).getByRole("button", { name: "2D Editing" })).toBeInTheDocument();
+    fireEvent.change(within(englishDialog).getByLabelText("Language"), { target: { value: "ko" } });
+    fireEvent.click(within(englishDialog).getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("button", { name: "새 프로젝트" })).toBeInTheDocument();
+  });
+
+  it("생산 출력 대화상자에서 BOM·컷리스트·핀맵과 도면 내보내기 옵션을 제공한다", () => {
+    render(<App2D />);
+    fireEvent.click(screen.getByRole("button", { name: "생산 출력" }));
+    const dialog = screen.getByRole("dialog", { name: "생산 출력" });
+    expect(within(dialog).getByRole("button", { name: /BOM CSV/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /컷리스트 CSV/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /핀맵 CSV/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /생산 데이터 XLSX/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /현재 시트 DXF/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /현재 시트 SVG/ })).toBeInTheDocument();
+  });
+
+  it("캔버스에서 화살표 키로 선택 요소를 이동하고 +/-로 확대 배율을 조절한다", () => {
+    render(<App2D />);
+    addConnector("키보드 이동", 2);
+    const canvas = screen.getByLabelText("하네스 2D 도면");
+    expect(screen.getByTestId("connector-J1")).toHaveAttribute("transform", "translate(100 100)");
+
+    canvas.focus();
+    fireEvent.keyDown(canvas, { key: "ArrowRight" });
+    expect(screen.getByTestId("connector-J1")).toHaveAttribute("transform", "translate(110 100)");
+    fireEvent.keyDown(canvas, { key: "ArrowDown", altKey: true });
+    expect(screen.getByTestId("connector-J1")).toHaveAttribute("transform", "translate(110 101)");
+    fireEvent.keyDown(canvas, { key: "+" });
+    expect(screen.getByText("120%")).toBeInTheDocument();
+    fireEvent.keyDown(canvas, { key: "-" });
+    expect(screen.getByText("100%")).toBeInTheDocument();
+  });
+
+  it("탐색기 행을 키보드로 선택하고 F2로 이름을 수정하며 컨텍스트 메뉴를 연다", () => {
+    render(<App2D />);
+    const harnessRow = screen.getByRole("button", { name: "HNS-001 하네스 도면" });
+    harnessRow.focus();
+    fireEvent.keyDown(harnessRow, { key: "Enter" });
+    expect(harnessRow).toHaveClass("is-selected");
+
+    fireEvent.keyDown(harnessRow, { key: "F2" });
+    const input = screen.getByRole("textbox", { name: "이름 수정" });
+    fireEvent.change(input, { target: { value: "메인 하네스" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(harnessRow).toHaveTextContent("메인 하네스");
+
+    fireEvent.keyDown(harnessRow, { key: "ContextMenu" });
+    expect(screen.getByRole("menu", { name: "문서 작업 메뉴" })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "문서 작업 메뉴" })).not.toBeInTheDocument();
   });
 });
 

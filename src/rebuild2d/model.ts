@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ModelAsset } from "../domain/types";
 
 export const PROJECT_DOCUMENT_TYPE = "harness-designer-2d" as const;
@@ -310,14 +311,14 @@ export function createEmptyProject(): Project2D {
     schemaVersion: PROJECT_SCHEMA_VERSION,
     id: createId("project"),
     projectNumber: "PRJ-001",
-    name: "새 하네스 프로젝트",
+    name: t("새 하네스 프로젝트"),
     createdAt: timestamp,
     updatedAt: timestamp,
     harnesses: [{
       id: harnessId,
       sheetType: "harness",
       partNumber: "HNS-001",
-      name: "새 하네스",
+      name: t("새 하네스"),
       revision: "A",
       components: [],
       connections: [],
@@ -327,7 +328,7 @@ export function createEmptyProject(): Project2D {
       id: coverId,
       sheetType: "cover",
       partNumber: "COVER",
-      name: "표지",
+      name: t("표지"),
       revision: "A",
       components: [],
       connections: [],
@@ -337,7 +338,7 @@ export function createEmptyProject(): Project2D {
       id: tocId,
       sheetType: "toc",
       partNumber: "TOC",
-      name: "목차",
+      name: t("목차"),
       revision: "A",
       components: [],
       connections: [],
@@ -345,10 +346,10 @@ export function createEmptyProject(): Project2D {
       drawing: drawing("DRAWING INDEX"),
     }],
     tree: [
-      { id: frontMatterFolderId, kind: "folder", name: "표지", parentId: null, role: "frontMatter" },
+      { id: frontMatterFolderId, kind: "folder", name: t("표지"), parentId: null, role: "frontMatter" },
       { id: coverId, kind: "harness", harnessId: coverId, parentId: frontMatterFolderId },
       { id: tocId, kind: "harness", harnessId: tocId, parentId: frontMatterFolderId },
-      { id: drawingsFolderId, kind: "folder", name: "도면", parentId: null, role: "drawings" },
+      { id: drawingsFolderId, kind: "folder", name: t("도면"), parentId: null, role: "drawings" },
       { id: harnessId, kind: "harness", harnessId, parentId: drawingsFolderId },
     ],
   };
@@ -362,7 +363,7 @@ export function addHarness(project: Project2D, parentId: string | null = null, t
     id: harnessId,
     sheetType: "harness",
     partNumber: nextHarnessPartNumber(project.harnesses),
-    name: "새 하네스",
+    name: t("새 하네스"),
     revision: template?.revision ?? "A",
     components: [],
     connections: [],
@@ -470,7 +471,7 @@ export function addHarnessFolder(project: Project2D, parentId: string | null = n
     folderId,
     project: touch({
       ...project,
-      tree: [...projectTreeNodes(project), { id: folderId, kind: "folder", name: "새 폴더", parentId: validFolderId(project, parentId) }],
+      tree: [...projectTreeNodes(project), { id: folderId, kind: "folder", name: t("새 폴더"), parentId: validFolderId(project, parentId) }],
     }),
   };
 }
@@ -529,14 +530,85 @@ export function reorderHarness(
   return moveProjectTreeItem(project, sourceHarnessId, targetHarnessId, placement);
 }
 
+function invalidProject(path: string): never {
+  throw new Error(t("프로젝트 구조가 올바르지 않습니다: {path}", { path }));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function assertStringField(record: Record<string, unknown>, field: string, path: string) {
+  if (typeof record[field] !== "string" || !(record[field] as string).trim()) invalidProject(`${path}.${field}`);
+}
+
+function assertArrayField(record: Record<string, unknown>, field: string, path: string): unknown[] {
+  const value = record[field];
+  if (!Array.isArray(value)) invalidProject(`${path}.${field}`);
+  return value;
+}
+
 export function assertProject2D(value: unknown): asserts value is Project2D {
-  if (!value || typeof value !== "object") throw new Error("프로젝트 데이터가 비어 있습니다.");
+  if (!value || typeof value !== "object") throw new Error(t("프로젝트 데이터가 비어 있습니다."));
   const project = value as Partial<Project2D>;
   if (project.documentType !== PROJECT_DOCUMENT_TYPE || project.schemaVersion !== PROJECT_SCHEMA_VERSION) {
-    throw new Error("새 2D 프로젝트 형식이 아닙니다.");
+    throw new Error(t("새 2D 프로젝트 형식이 아닙니다."));
   }
   if (!Array.isArray(project.harnesses) || project.harnesses.length === 0) {
-    throw new Error("프로젝트에 하네스가 없습니다.");
+    throw new Error(t("프로젝트에 하네스가 없습니다."));
+  }
+  const root = value as unknown as Record<string, unknown>;
+  assertStringField(root, "id", "project");
+  assertStringField(root, "projectNumber", "project");
+  assertStringField(root, "name", "project");
+  const harnessIds = new Set<string>();
+  project.harnesses.forEach((harness, index) => {
+    const path = `harnesses[${index}]`;
+    if (!isRecord(harness)) invalidProject(path);
+    assertStringField(harness, "id", path);
+    if (harnessIds.has(harness.id)) invalidProject(`${path}.id`);
+    harnessIds.add(harness.id);
+    assertStringField(harness, "partNumber", path);
+    assertStringField(harness, "name", path);
+    assertStringField(harness, "revision", path);
+    if (harness.sheetType !== undefined && !["harness", "cover", "toc"].includes(harness.sheetType)) invalidProject(`${path}.sheetType`);
+    const drawing = harness.drawing;
+    if (!isRecord(drawing) || !isRecord(drawing.componentPlacements)) invalidProject(`${path}.drawing.componentPlacements`);
+    for (const [field, listPath] of [["components", `${path}.components`], ["connections", `${path}.connections`], ["cableRuns", `${path}.cableRuns`]] as const) {
+      for (const [entryIndex, entry] of assertArrayField(harness, field, path).entries()) {
+        if (!isRecord(entry)) invalidProject(`${listPath}[${entryIndex}]`);
+        assertStringField(entry, "id", `${listPath}[${entryIndex}]`);
+        if (field === "components") {
+          assertStringField(entry, "reference", `${listPath}[${entryIndex}]`);
+          for (const [pinIndex, pin] of assertArrayField(entry, "pins", `${listPath}[${entryIndex}]`).entries()) {
+            if (!isRecord(pin)) invalidProject(`${listPath}[${entryIndex}].pins[${pinIndex}]`);
+            assertStringField(pin, "id", `${listPath}[${entryIndex}].pins[${pinIndex}]`);
+            assertStringField(pin, "number", `${listPath}[${entryIndex}].pins[${pinIndex}]`);
+          }
+        } else if (field === "connections") {
+          for (const endpointField of ["from", "to"]) {
+            const endpoint = entry[endpointField];
+            if (!isRecord(endpoint) || typeof endpoint.componentId !== "string" || typeof endpoint.pinId !== "string") {
+              invalidProject(`${listPath}[${entryIndex}].${endpointField}`);
+            }
+          }
+        } else {
+          assertStringField(entry, "reference", `${listPath}[${entryIndex}]`);
+          assertArrayField(entry, "cores", `${listPath}[${entryIndex}]`);
+        }
+      }
+    }
+    for (const field of ["annotations", "cableHeatShrinks"] as const) {
+      if (drawing[field] !== undefined && !Array.isArray(drawing[field])) invalidProject(`${path}.drawing.${field}`);
+    }
+  });
+  if (project.tree !== undefined) {
+    if (!Array.isArray(project.tree)) invalidProject("tree");
+    for (const [index, node] of project.tree.entries()) {
+      if (!isRecord(node)) invalidProject(`tree[${index}]`);
+      assertStringField(node, "id", `tree[${index}]`);
+      if (node.kind !== "folder" && node.kind !== "harness") invalidProject(`tree[${index}].kind`);
+    }
   }
 }
 
@@ -554,9 +626,9 @@ export function addConnector(
   position: Point2D,
 ): { project: Project2D; componentId: string } {
   const harness = project.harnesses.find((item) => item.id === harnessId);
-  if (!harness) throw new Error("하네스를 찾을 수 없습니다.");
+  if (!harness) throw new Error(t("하네스를 찾을 수 없습니다."));
   if (!Number.isInteger(draft.pinCount) || draft.pinCount < 1 || draft.pinCount > 256) {
-    throw new Error("핀 수는 1~256 사이의 정수여야 합니다.");
+    throw new Error(t("핀 수는 1~256 사이의 정수여야 합니다."));
   }
 
   const componentId = createId("connector");
@@ -565,7 +637,7 @@ export function addConnector(
     id: componentId,
     kind: "connector",
     reference,
-    name: draft.name.trim() || "커넥터",
+    name: draft.name.trim() || t("커넥터"),
     partNumber: draft.partNumber.trim(),
     manufacturer: draft.manufacturer.trim(),
     pins: Array.from({ length: draft.pinCount }, (_, index) => ({
@@ -730,7 +802,7 @@ export function pasteHarnessDrawing(
   offset: Point2D,
 ): { project: Project2D; componentIds: string[]; connectionIds: string[]; cableRunIds: string[] } {
   const harness = project.harnesses.find((item) => item.id === harnessId);
-  if (!harness) throw new Error("하네스를 찾을 수 없습니다.");
+  if (!harness) throw new Error(t("하네스를 찾을 수 없습니다."));
 
   const references = harness.components.map((component) => component.reference);
   const componentPlacements = { ...harness.drawing.componentPlacements };
@@ -1021,18 +1093,18 @@ export function connectPins(
   to: PinEndpoint2D,
 ): { project: Project2D; connectionId: string } {
   const harness = project.harnesses.find((item) => item.id === harnessId);
-  if (!harness) throw new Error("하네스를 찾을 수 없습니다.");
+  if (!harness) throw new Error(t("하네스를 찾을 수 없습니다."));
   assertEndpoint(harness, from);
   assertEndpoint(harness, to);
   if (from.componentId === to.componentId && from.pinId === to.pinId) {
-    throw new Error("같은 핀끼리는 연결할 수 없습니다.");
+    throw new Error(t("같은 핀끼리는 연결할 수 없습니다."));
   }
   const duplicate = harness.connections.some((connection) => {
     const forward = sameEndpoint(connection.from, from) && sameEndpoint(connection.to, to);
     const reverse = sameEndpoint(connection.from, to) && sameEndpoint(connection.to, from);
     return forward || reverse;
   });
-  if (duplicate) throw new Error("이미 존재하는 핀 연결입니다.");
+  if (duplicate) throw new Error(t("이미 존재하는 핀 연결입니다."));
 
   const connectionId = createId("wire");
   const reference = nextReference("W", harness.connections.map((item) => item.reference));
@@ -1073,11 +1145,11 @@ export type WireRunDraft2D = {
 
 export function addWireRun(project: Project2D, harnessId: string, draft: WireRunDraft2D) {
   const harness = project.harnesses.find((item) => item.id === harnessId);
-  if (!harness) throw new Error("하네스를 찾을 수 없습니다.");
+  if (!harness) throw new Error(t("하네스를 찾을 수 없습니다."));
   assertEndpoint(harness, draft.from);
   assertEndpoint(harness, draft.to);
-  if (sameEndpoint(draft.from, draft.to)) throw new Error("같은 핀끼리는 연결할 수 없습니다.");
-  if (!Number.isFinite(draft.lengthMm) || draft.lengthMm <= 0) throw new Error("전선 길이는 0보다 커야 합니다.");
+  if (sameEndpoint(draft.from, draft.to)) throw new Error(t("같은 핀끼리는 연결할 수 없습니다."));
+  if (!Number.isFinite(draft.lengthMm) || draft.lengthMm <= 0) throw new Error(t("전선 길이는 0보다 커야 합니다."));
 
   const connection: Connection2D = {
     id: createId("wire"),
@@ -1124,18 +1196,18 @@ export type CableRunDraft2D = {
 
 export function addCableRun(project: Project2D, harnessId: string, draft: CableRunDraft2D) {
   const harness = project.harnesses.find((item) => item.id === harnessId);
-  if (!harness) throw new Error("하네스를 찾을 수 없습니다.");
-  if (!Number.isFinite(draft.lengthMm) || draft.lengthMm <= 0) throw new Error("케이블 길이는 0보다 커야 합니다.");
-  if (!Number.isFinite(draft.part.outerDiameterMm) || draft.part.outerDiameterMm <= 0) throw new Error("케이블 외경은 0보다 커야 합니다.");
-  if (draft.mappings.length === 0) throw new Error("사용할 코어를 한 개 이상 매핑하세요.");
+  if (!harness) throw new Error(t("하네스를 찾을 수 없습니다."));
+  if (!Number.isFinite(draft.lengthMm) || draft.lengthMm <= 0) throw new Error(t("케이블 길이는 0보다 커야 합니다."));
+  if (!Number.isFinite(draft.part.outerDiameterMm) || draft.part.outerDiameterMm <= 0) throw new Error(t("케이블 외경은 0보다 커야 합니다."));
+  if (draft.mappings.length === 0) throw new Error(t("사용할 코어를 한 개 이상 매핑하세요."));
   const mappedCoreIndexes = new Set<number>();
   for (const mapping of draft.mappings) {
-    if (!draft.part.cores[mapping.coreIndex]) throw new Error("케이블 코어를 찾을 수 없습니다.");
-    if (mappedCoreIndexes.has(mapping.coreIndex)) throw new Error("같은 코어를 두 번 매핑할 수 없습니다.");
+    if (!draft.part.cores[mapping.coreIndex]) throw new Error(t("케이블 코어를 찾을 수 없습니다."));
+    if (mappedCoreIndexes.has(mapping.coreIndex)) throw new Error(t("같은 코어를 두 번 매핑할 수 없습니다."));
     mappedCoreIndexes.add(mapping.coreIndex);
     assertEndpoint(harness, mapping.from);
     assertEndpoint(harness, mapping.to);
-    if (sameEndpoint(mapping.from, mapping.to)) throw new Error("같은 핀끼리는 연결할 수 없습니다.");
+    if (sameEndpoint(mapping.from, mapping.to)) throw new Error(t("같은 핀끼리는 연결할 수 없습니다."));
   }
 
   const reference = nextCableReference(harness.cableRuns.map((item) => item.reference));
@@ -1455,7 +1527,7 @@ export function updateConnectionStripLength(
   side: "from" | "to",
   stripLengthMm: number,
 ) {
-  if (!Number.isFinite(stripLengthMm) || stripLengthMm < 0) throw new Error("탈피 길이는 0 이상이어야 합니다.");
+  if (!Number.isFinite(stripLengthMm) || stripLengthMm < 0) throw new Error(t("탈피 길이는 0 이상이어야 합니다."));
   return updateHarness(project, harnessId, (harness) => ({
     ...harness,
     connections: harness.connections.map((connection) => {
@@ -1478,7 +1550,7 @@ export function updateCableRunStripLength(
   side: "from" | "to",
   stripLengthMm: number,
 ) {
-  if (!Number.isFinite(stripLengthMm) || stripLengthMm < 0) throw new Error("탈피 길이는 0 이상이어야 합니다.");
+  if (!Number.isFinite(stripLengthMm) || stripLengthMm < 0) throw new Error(t("탈피 길이는 0 이상이어야 합니다."));
   return updateHarness(project, harnessId, (harness) => ({
     ...harness,
     connections: harness.connections.map((connection) => {
@@ -1523,7 +1595,7 @@ export function addCableHeatShrink(
 ): { project: Project2D; heatShrinkId: string } {
   const harness = project.harnesses.find((item) => item.id === harnessId);
   if (!harness?.cableRuns.some((cableRun) => cableRun.id === cableRunId)) {
-    throw new Error("수축튜브를 추가할 케이블을 찾을 수 없습니다.");
+    throw new Error(t("수축튜브를 추가할 케이블을 찾을 수 없습니다."));
   }
   const heatShrinkId = createId("heat-shrink");
   const reference = nextHeatShrinkReference((harness.drawing.cableHeatShrinks ?? []).map((item) => item.reference));
@@ -1705,13 +1777,13 @@ function assertEndpoint(harness: Harness2D, endpoint: PinEndpoint2D) {
   if (endpoint.freeEnd) {
     const { position, stripLengthMm } = endpoint.freeEnd;
     if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(stripLengthMm) || stripLengthMm < 0) {
-      throw new Error("탈피 끝단의 위치와 탈피 길이를 확인하세요.");
+      throw new Error(t("탈피 끝단의 위치와 탈피 길이를 확인하세요."));
     }
     return;
   }
   const component = harness.components.find((item) => item.id === endpoint.componentId);
   if (!component?.pins.some((pin) => pin.id === endpoint.pinId)) {
-    throw new Error("연결할 핀을 찾을 수 없습니다.");
+    throw new Error(t("연결할 핀을 찾을 수 없습니다."));
   }
 }
 

@@ -729,8 +729,14 @@ mod tests {
         assert_eq!(reopened, saved);
         assert_eq!(reopened.pins[0].anchor.as_ref().unwrap().x_mm, 10.0);
         assert_eq!(reopened.drawing.as_ref().unwrap().source_name, "vendor.dxf");
-        assert_eq!(reopened.drawing.as_ref().unwrap().outline_strength, Some(2.5));
-        assert_eq!(reopened.drawing.as_ref().unwrap().editor_state, saved.drawing.as_ref().unwrap().editor_state);
+        assert_eq!(
+            reopened.drawing.as_ref().unwrap().outline_strength,
+            Some(2.5)
+        );
+        assert_eq!(
+            reopened.drawing.as_ref().unwrap().editor_state,
+            saved.drawing.as_ref().unwrap().editor_state
+        );
     }
 
     #[test]
@@ -759,7 +765,10 @@ mod tests {
         let drawing = reopened.drawing.unwrap();
         assert_eq!(drawing.source_name, "vendor.png");
         assert!(drawing.paths.is_empty());
-        assert!(drawing.image_data_url.unwrap().starts_with("data:image/png;base64,"));
+        assert!(drawing
+            .image_data_url
+            .unwrap()
+            .starts_with("data:image/png;base64,"));
     }
 
     #[test]

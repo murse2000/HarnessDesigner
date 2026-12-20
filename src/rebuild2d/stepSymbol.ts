@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ModelAsset } from "../domain/types";
 import { projectStepEdges } from "../three/stepProjection";
 import { Euler, MathUtils, Vector3 } from "three";
@@ -32,7 +33,7 @@ export function projectStepDrawing(asset: ModelAsset, rotation: StepDrawingRotat
     rotationYDeg: rotation.y,
     rotationZDeg: rotation.z,
   });
-  if (segments.length === 0) throw new Error("현재 각도에서 생성할 수 있는 STEP 2D 선이 없습니다.");
+  if (segments.length === 0) throw new Error(t("현재 각도에서 생성할 수 있는 STEP 2D 선이 없습니다."));
 
   const paths = segments.map((segment) => ({
     points: [{ x: segment.x1, y: segment.y1 }, { x: segment.x2, y: segment.y2 }],
@@ -75,7 +76,7 @@ export function extractStepShadedPartDrawing(
   outlineStrength: number,
 ): PartDrawing2D {
   const bounds = normalizeRectangle(selection);
-  if (bounds.width <= 0 || bounds.height <= 0) throw new Error("추출할 STEP 투영 영역을 선택하세요.");
+  if (bounds.width <= 0 || bounds.height <= 0) throw new Error(t("추출할 STEP 투영 영역을 선택하세요."));
   const outlineWidth = Math.max(bounds.width, bounds.height) / 420 * Math.max(0.5, outlineStrength);
   const surfaces = parsed.surfaces.map((surface) => {
     const fill = stepSurfaceFill(asset, surface.meshIndex, colors, surface.brightness);

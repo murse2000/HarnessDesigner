@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ComponentPlacement2D, Connector2D, Harness2D, PinEndpoint2D, Point2D } from "./model";
 
 export const CONNECTOR_WIDTH = 220;
@@ -43,7 +44,7 @@ export function pinPosition(
   pinId: string,
 ): Point2D {
   const pinIndex = connector.pins.findIndex((pin) => pin.id === pinId);
-  if (pinIndex < 0) throw new Error("핀 위치를 계산할 수 없습니다.");
+  if (pinIndex < 0) throw new Error(t("핀 위치를 계산할 수 없습니다."));
   const pin = connector.pins[pinIndex];
   let local: Point2D;
   if (connector.drawing && pin.anchor) {
@@ -84,7 +85,7 @@ export function endpointPosition(harness: Harness2D, endpoint: PinEndpoint2D): P
   if (endpoint.freeEnd) return { ...endpoint.freeEnd.position };
   const connector = harness.components.find((component) => component.id === endpoint.componentId);
   const placement = harness.drawing.componentPlacements[endpoint.componentId];
-  if (!connector || !placement) throw new Error("연결점 위치를 계산할 수 없습니다.");
+  if (!connector || !placement) throw new Error(t("연결점 위치를 계산할 수 없습니다."));
   return pinPosition(connector, placement, endpoint.pinId);
 }
 
@@ -213,7 +214,7 @@ export type CableRunGeometry2D = {
 
 export function cableRunGeometry(harness: Harness2D, cableRunId: string): CableRunGeometry2D {
   const connections = harness.connections.filter((connection) => connection.cableRunId === cableRunId);
-  if (connections.length === 0) throw new Error("케이블에 매핑된 코어가 없습니다.");
+  if (connections.length === 0) throw new Error(t("케이블에 매핑된 코어가 없습니다."));
   const positioned = connections.map((connection) => ({
     connectionId: connection.id,
     from: endpointPosition(harness, connection.from),

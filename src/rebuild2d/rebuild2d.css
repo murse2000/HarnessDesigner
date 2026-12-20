@@ -339,6 +339,30 @@ button:disabled { opacity: .42; cursor: default; }
 .hd2-dialog > header span { color: var(--hd2-text-3); }
 .hd2-dialog > footer { height: 36px; display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 0 8px; border-top: 1px solid var(--hd2-border); }
 .hd2-dialog > footer button { height: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; background: var(--hd2-panel-3); border-radius: 2px; }
+.hd2-dialog > footer button.is-primary { color: white; background: var(--hd2-accent); font-weight: 700; }
+.hd2-dialog > footer button:disabled { opacity: .55; }
+.hd2-dialog-body { padding: 12px; color: var(--hd2-text-2); line-height: 1.5; }
+.hd2-dialog-body p { margin: 0; }
+.hd2-confirm-dialog > footer { justify-content: flex-end; }
+.hd2-recovery-dialog { width: min(680px, calc(100vw - 48px)); }
+.hd2-recovery-list { max-height: min(360px, 60vh); overflow: auto; display: grid; gap: 6px; }
+.hd2-recovery-list article { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding: 7px 8px; background: var(--hd2-panel-2); border: 1px solid var(--hd2-border); border-radius: 3px; }
+.hd2-recovery-list article > div { display: grid; gap: 2px; min-width: 0; }
+.hd2-recovery-list article span, .hd2-recovery-list article small { overflow: hidden; color: var(--hd2-text-3); text-overflow: ellipsis; white-space: nowrap; }
+.hd2-recovery-list article button { height: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; background: var(--hd2-panel-3); border-radius: 2px; }
+.hd2-recovery-list article button.is-primary { color: white; background: var(--hd2-accent); font-weight: 700; }
+.hd2-production-dialog { width: min(620px, calc(100vw - 48px)); }
+.hd2-production-body { display: grid; gap: 12px; }
+.hd2-production-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.hd2-production-summary > div { display: grid; gap: 2px; padding: 7px 9px; background: var(--hd2-panel-2); border: 1px solid var(--hd2-border); border-radius: 3px; }
+.hd2-production-summary dt { color: var(--hd2-text-3); font-size: 10px; }
+.hd2-production-summary dd { margin: 0; color: var(--hd2-text); font-weight: 700; }
+.hd2-production-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.hd2-production-options button { min-height: 46px; display: flex; align-items: center; gap: 8px; padding: 6px 9px; text-align: left; background: var(--hd2-panel-2); border: 1px solid var(--hd2-border); border-radius: 3px; }
+.hd2-production-options button:hover:not(:disabled) { border-color: var(--hd2-accent); background: var(--hd2-accent-soft); }
+.hd2-production-options button span { display: grid; gap: 2px; min-width: 0; }
+.hd2-production-options button small { color: var(--hd2-text-3); }
+.hd2-dialog > footer span { flex: 1; color: var(--hd2-text-3); }
 
 .hd2-settings-dialog { width: 620px; height: 470px; display: grid; grid-template-columns: 145px minmax(0, 1fr); grid-template-rows: 35px minmax(0, 1fr) 38px; overflow: hidden; color: var(--hd2-text); background: var(--hd2-panel); border: 1px solid var(--hd2-border-strong); border-radius: 6px; box-shadow: 0 18px 45px rgb(13 30 43 / 32%); }
 .hd2-settings-dialog > header { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; padding: 0 10px; background: var(--hd2-panel-2); border-bottom: 1px solid var(--hd2-border); }

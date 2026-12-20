@@ -6,3 +6,6 @@ src-tauri/target/
 *.tsbuildinfo
 *.harness.lock
 *.recovery.harness
+src-tauri/gen/schemas/windows-schema.json
+test-results/
+playwright-report/

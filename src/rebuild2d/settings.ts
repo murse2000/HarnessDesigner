@@ -1,3 +1,5 @@
+import type { Locale } from "./i18n";
+
 export type Theme2D = "light" | "dark";
 export type Density2D = "compact" | "comfortable";
 export type LengthUnit2D = "mm" | "in";
@@ -16,6 +18,7 @@ export type Settings2D = {
   drawingSheet: DrawingSheet2D;
   lengthUnit: LengthUnit2D;
   autosaveMinutes: AutosaveMinutes2D;
+  locale: Locale;
 };
 
 export const defaultSettings2D: Settings2D = {
@@ -30,6 +33,7 @@ export const defaultSettings2D: Settings2D = {
   drawingSheet: "A1",
   lengthUnit: "mm",
   autosaveMinutes: 5,
+  locale: "ko",
 };
 
 const storageKey = "harness-designer.rebuild2d.settings.v1";
@@ -52,6 +56,7 @@ export function normalizeSettings2D(saved: Partial<Settings2D>): Settings2D {
     autosaveMinutes: autosaveOptions.includes(saved.autosaveMinutes as AutosaveMinutes2D)
       ? saved.autosaveMinutes as AutosaveMinutes2D
       : defaultSettings2D.autosaveMinutes,
+    locale: saved.locale === "en" ? "en" : "ko",
   };
 }
 

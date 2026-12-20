@@ -54,10 +54,10 @@ describe("부품 심벌 도면 입력", () => {
 
   it("PNG 파일과 클립보드 이미지를 도면으로 불러온다", async () => {
     pdfMocks.parseImageDrawing.mockImplementation(async (_file: Blob, name: string) => raster(name));
-    const { container } = render(<PartSymbolEditor draft={draft} onApply={() => {}} onClose={() => {}} />);
+    render(<PartSymbolEditor draft={draft} onApply={() => {}} onClose={() => {}} />);
     const image = new File([new Uint8Array([1])], "connector.png", { type: "image/png" });
 
-    fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [image] } });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [image] } });
     expect(await screen.findByText("connector.png · 이미지")).toBeInTheDocument();
 
     const clipboardImage = new File([new Uint8Array([2])], "", { type: "image/png" });
@@ -90,17 +90,17 @@ describe("부품 심벌 도면 입력", () => {
       unsupported: [],
     }));
     const drawingDraft = { ...draft, pins: [] };
-    const { container } = render(<PartSymbolEditor draft={drawingDraft} purpose="drawing" onApply={onApply} onClose={() => {}} />);
+    render(<PartSymbolEditor draft={drawingDraft} purpose="drawing" onApply={onApply} onClose={() => {}} />);
     const file = new File([new Uint8Array([1])], "part.step");
     Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1]).buffer });
 
-    fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [file] } });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
     expect(await screen.findByLabelText("STEP 회전 가이드")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "우측" }));
     await waitFor(() => expect(stepMocks.projectStepDrawing).toHaveBeenLastCalledWith(expect.anything(), { x: 0, y: 90, z: 0 }));
     fireEvent.click(screen.getByRole("button", { name: "STEP X +5도" }));
     await waitFor(() => expect(stepMocks.projectStepDrawing).toHaveBeenLastCalledWith(expect.anything(), { x: 5, y: 90, z: 0 }));
-    const canvas = container.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
+    const canvas = document.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
     fireEvent.keyDown(canvas, { key: "r" });
     await waitFor(() => expect(stepMocks.projectStepDrawing).toHaveBeenLastCalledWith(expect.anything(), { x: 5, y: 90, z: 90 }));
     fireEvent.click(screen.getByRole("button", { name: "도면에 추가" }));
@@ -119,13 +119,13 @@ describe("부품 심벌 도면 입력", () => {
       surfaces: [],
       unsupported: [],
     }));
-    const { container } = render(<PartSymbolEditor draft={draft} onApply={() => {}} onClose={() => {}} />);
+    render(<PartSymbolEditor draft={draft} onApply={() => {}} onClose={() => {}} />);
     const file = new File([new Uint8Array([1])], "part.step");
     Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1]).buffer });
 
-    fireEvent.change(container.querySelector("input[type=file]")!, { target: { files: [file] } });
+    fireEvent.change(document.querySelector("input[type=file]")!, { target: { files: [file] } });
     await screen.findByText("part.step · STEP 투영 · 형상 1개");
-    const canvas = container.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
+    const canvas = document.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, toJSON: () => ({}) });
     fireEvent.wheel(canvas, { deltaY: -100, clientX: 400, clientY: 300 });
     const zoomedViewBox = canvas.getAttribute("viewBox")!.split(" ").map(Number);
@@ -198,9 +198,9 @@ describe("부품 심벌 도면 입력", () => {
         },
       },
     };
-    const { container } = render(<PartSymbolEditor draft={existingDraft} onApply={onApply} onClose={() => {}} />);
+    render(<PartSymbolEditor draft={existingDraft} onApply={onApply} onClose={() => {}} />);
 
-    const canvas = container.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
+    const canvas = document.querySelector<SVGSVGElement>(".hd2-symbol-canvas > svg")!;
     expect(canvas).toHaveAttribute("viewBox", "-5 -10 100 80");
     expect(screen.getByText("40.000")).toBeInTheDocument();
     expect(screen.getByText("배치됨")).toBeInTheDocument();
@@ -213,9 +213,9 @@ describe("부품 심벌 도면 입력", () => {
     fireEvent.click(screen.getByRole("button", { name: "마우스 회전" }));
     fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 120, clientY: 110 });
-    expect(canvas).toHaveAttribute("viewBox", "-10 -10 100 80");
-    expect(container.querySelector(".hd2-symbol-selection")).toBeInTheDocument();
-    expect(container.querySelector(".hd2-symbol-pin")).toBeInTheDocument();
+    await waitFor(() => expect(canvas).toHaveAttribute("viewBox", "-10 -10 100 80"));
+    expect(document.querySelector(".hd2-symbol-selection")).toBeInTheDocument();
+    expect(document.querySelector(".hd2-symbol-pin")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "심벌 적용" }));
     await waitFor(() => expect(onApply).toHaveBeenCalled());

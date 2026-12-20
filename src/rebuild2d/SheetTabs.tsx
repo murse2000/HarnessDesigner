@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { moveSheetTab } from "./sheetWorkspace";
+import { t, useLocale } from "./i18n";
 
 type Sheet = { id: string; partNumber: string; name: string; revision: string; sheetType?: "harness" | "cover" | "toc" };
 
@@ -18,6 +19,7 @@ type SheetTabsProps = {
 type DragState = { sheetId: string; pointerId: number; startX: number; startY: number };
 
 export function SheetTabs({ sheets, openSheetIds, activeSheetId, tabBarRef, onActivate, onClose, onReorder, onExternalDrop }: SheetTabsProps) {
+  useLocale();
   const dragRef = useRef<DragState | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const sheetMap = new Map(sheets.map((sheet) => [sheet.id, sheet]));
@@ -45,7 +47,7 @@ export function SheetTabs({ sheets, openSheetIds, activeSheetId, tabBarRef, onAc
     onExternalDrop(drag.sheetId, { x: event.screenX, y: event.screenY });
   };
 
-  return <div ref={tabBarRef} className="hd2-sheet-tabs" role="tablist" aria-label="열린 하네스 시트">
+  return <div ref={tabBarRef} className="hd2-sheet-tabs" role="tablist" aria-label={t("열린 하네스 시트")}>
     {openSheetIds.map((sheetId) => {
       const sheet = sheetMap.get(sheetId);
       if (!sheet) return null;
@@ -55,7 +57,7 @@ export function SheetTabs({ sheets, openSheetIds, activeSheetId, tabBarRef, onAc
         role="tab"
         tabIndex={0}
         aria-selected={sheet.id === activeSheetId}
-        aria-label={`${sheet.partNumber} ${sheet.name} 시트`}
+        aria-label={t("{partNumber} {name} 시트", { partNumber: sheet.partNumber, name: sheet.name })}
         className={`hd2-sheet-tab${sheet.id === activeSheetId ? " is-active" : ""}${draggingId === sheet.id ? " is-dragging" : ""}`}
         onClick={() => onActivate(sheet.id)}
         onKeyDown={(event) => {
@@ -75,7 +77,7 @@ export function SheetTabs({ sheets, openSheetIds, activeSheetId, tabBarRef, onAc
         onPointerCancel={() => { dragRef.current = null; setDraggingId(null); }}
       >
         <span>{sheetLabel}</span><strong>{sheet.partNumber}</strong><em>{sheet.name}</em><small>REV {sheet.revision}</small>
-        <button type="button" aria-label={`${sheet.partNumber} 시트 닫기`} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onClose(sheet.id); }}><X size={12} /></button>
+        <button type="button" aria-label={t("{partNumber} 시트 닫기", { partNumber: sheet.partNumber })} onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onClose(sheet.id); }}><X size={12} /></button>
       </div>;
     })}
   </div>;

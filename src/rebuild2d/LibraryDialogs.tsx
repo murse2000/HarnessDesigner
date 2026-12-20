@@ -1,6 +1,6 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Database, FileImage, FolderOpen, Plus, Save, Search, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { backendInvoke } from "../platform";
 import {
   createLibraryPartDraft,
@@ -17,8 +17,11 @@ import type { ConnectorDraft } from "./model";
 import { drawingPathData, partDrawingStrokeWidth } from "./dxfSymbol";
 import { LibraryPartThumbnail } from "./LibraryPartThumbnail";
 import { PartAddTabs, type PartAddKind } from "./PartAddTabs";
-import { PartSymbolEditor } from "./PartSymbolEditor";
 import { preferStepShadedDrawing } from "./stepSymbol";
+import { t, useLocale } from "./i18n";
+
+const PartSymbolEditor = lazy(() => import("./PartSymbolEditor").then((module) => ({ default: module.PartSymbolEditor })));
+import { Modal } from "./Modal";
 
 type LibraryManagerProps = {
   summary: LibrarySummary2D | null;
@@ -27,6 +30,7 @@ type LibraryManagerProps = {
 };
 
 export function PartsLibraryDialog({ summary, onSummaryChange, onClose }: LibraryManagerProps) {
+  useLocale();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<LibraryPartCategory2D | "all">("all");
   const [page, setPage] = useState<LibraryPage2D | null>(null);
@@ -71,7 +75,7 @@ export function PartsLibraryDialog({ summary, onSummaryChange, onClose }: Librar
     try {
       const created = await backendInvoke<LibrarySummary2D>("create_rebuilt_parts_library", {
         path,
-        name: "공용 2D 부품 라이브러리",
+        name: t("공용 2D 부품 라이브러리"),
       });
       onSummaryChange(created);
       setPage({ summary: created, parts: [], total: 0, offset: 0, limit: 100 });
@@ -119,7 +123,7 @@ export function PartsLibraryDialog({ summary, onSummaryChange, onClose }: Librar
   };
 
   const deletePart = async () => {
-    if (!draft.id || !window.confirm(`${draft.partNumber} 부품을 라이브러리에서 삭제하시겠습니까?`)) return;
+    if (!draft.id || !window.confirm(t("{partNumber} 부품을 라이브러리에서 삭제하시겠습니까?", { partNumber: draft.partNumber }))) return;
     setLoading(true);
     setError("");
     try {
@@ -132,40 +136,39 @@ export function PartsLibraryDialog({ summary, onSummaryChange, onClose }: Librar
     }
   };
 
-  return <div className="hd2-dialog-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="hd2-library-dialog" role="dialog" aria-label="외부 2D 부품 라이브러리">
+  return <Modal label={t("외부 2D 부품 라이브러리")} className="hd2-library-dialog" onClose={onClose}>
       <header>
-        <div><Database size={17} /><strong>외부 2D 부품 라이브러리</strong><span>{summary ? `${summary.name} · REV ${summary.revision}` : "라이브러리를 만들거나 연결하세요."}</span></div>
-        <button type="button" onClick={() => void createLibrary()}><Plus size={14} />새 라이브러리</button>
-        <button type="button" onClick={() => void openLibrary()}><FolderOpen size={14} />열기</button>
-        <button type="button" onClick={onClose}>닫기</button>
+        <div><Database size={17} /><strong>{t("외부 2D 부품 라이브러리")}</strong><span>{summary ? `${summary.name} · REV ${summary.revision}` : t("라이브러리를 만들거나 연결하세요.")}</span></div>
+        <button type="button" onClick={() => void createLibrary()}><Plus size={14} />{t("새 라이브러리")}</button>
+        <button type="button" onClick={() => void openLibrary()}><FolderOpen size={14} />{t("열기")}</button>
+        <button type="button" onClick={onClose}>{t("닫기")}</button>
       </header>
 
-      {loading && <div className="hd2-library-progress"><progress /><span>라이브러리 작업을 처리하고 있습니다.</span></div>}
+      {loading && <div className="hd2-library-progress"><progress /><span>{t("라이브러리 작업을 처리하고 있습니다.")}</span></div>}
       {error && <div className="hd2-library-error">{error}</div>}
 
       {!summary ? <div className="hd2-library-empty">
         <Database size={42} />
-        <strong>연결된 외부 라이브러리가 없습니다.</strong>
-        <span>단일 .hlib2d 파일에 부품과 핀 정의를 저장합니다.</span>
+        <strong>{t("연결된 외부 라이브러리가 없습니다.")}</strong>
+        <span>{t("단일 .hlib2d 파일에 부품과 핀 정의를 저장합니다.")}</span>
       </div> : <div className="hd2-library-body">
         <section className="hd2-library-list">
           <div className="hd2-library-path" title={summary.path}>{summary.path}</div>
           <div className="hd2-library-categories">{(["all", "housing", "wire", "cable"] as const).map((item) => <button type="button" key={item} className={category === item ? "is-selected" : ""} onClick={() => { setCategory(item); setOffset(0); }}>{item.toUpperCase()}</button>)}</div>
           <form className="hd2-library-search" onSubmit={(event) => { event.preventDefault(); void loadPage(query, 0); }}>
-            <Search size={14} /><input aria-label="라이브러리 검색" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="파트명, 파트번호, 제조사" /><button type="submit">검색</button>
+            <Search size={14} /><input aria-label={t("라이브러리 검색")} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("파트명, 파트번호, 제조사")} /><button type="submit">{t("검색")}</button>
           </form>
-          <div className="hd2-library-count">검색 결과 {page?.total ?? 0}개 · 전체 {summary.partCount}개</div>
+          <div className="hd2-library-count">{t("검색 결과 {count}개 · 전체 {total}개", { count: page?.total ?? 0, total: summary.partCount })}</div>
           <div className="hd2-library-items">
             {page?.parts.map((part) => <button type="button" key={part.id} className={draft.id === part.id ? "is-selected" : ""} onClick={() => setDraft(cloneLibraryPart(part))}>
               <LibraryPartThumbnail part={part} /><span>{part.category.toUpperCase()}</span><strong>{part.partNumber}</strong><em>{part.name}</em><small>{partCountLabel(part)}</small>
             </button>)}
-            {page && page.parts.length === 0 && <p>등록된 부품이 없습니다.</p>}
+            {page && page.parts.length === 0 && <p>{t("등록된 부품이 없습니다.")}</p>}
           </div>
           <footer>
-            <button type="button" disabled={offset === 0} onClick={() => void loadPage(query, Math.max(0, offset - 100))}>이전</button>
+            <button type="button" disabled={offset === 0} onClick={() => void loadPage(query, Math.max(0, offset - 100))}>{t("이전")}</button>
             <span>{page ? `${Math.min(page.total, offset + 1)}–${Math.min(page.total, offset + page.parts.length)} / ${page.total}` : "0 / 0"}</span>
-            <button type="button" disabled={!page || offset + page.parts.length >= page.total} onClick={() => void loadPage(query, offset + 100)}>다음</button>
+            <button type="button" disabled={!page || offset + page.parts.length >= page.total} onClick={() => void loadPage(query, offset + 100)}>{t("다음")}</button>
           </footer>
         </section>
 
@@ -178,8 +181,7 @@ export function PartsLibraryDialog({ summary, onSummaryChange, onClose }: Librar
           disabled={loading}
         />
       </div>}
-    </section>
-  </div>;
+  </Modal>;
 }
 
 function PartEditor({ draft, onDraftChange, onNew, onSave, onDelete, disabled }: {
@@ -190,6 +192,7 @@ function PartEditor({ draft, onDraftChange, onNew, onSave, onDelete, disabled }:
   onDelete: () => void;
   disabled: boolean;
 }) {
+  useLocale();
   const [symbolEditorOpen, setSymbolEditorOpen] = useState(false);
   const setValue = (changes: Partial<LibraryPartDraft2D>) => onDraftChange({ ...draft, ...changes });
   const changeCategory = (category: LibraryPartCategory2D) => {
@@ -204,26 +207,26 @@ function PartEditor({ draft, onDraftChange, onNew, onSave, onDelete, disabled }:
     });
   };
   return <section className={`hd2-library-editor${draft.drawing ? " has-drawing" : ""}`}>
-    <header><strong>{draft.id ? "부품 수정" : "새 부품 등록"}</strong>{draft.category === "housing" && <button type="button" className={draft.drawing ? "has-drawing" : ""} onClick={() => setSymbolEditorOpen(true)}><FileImage size={14} />2D 도면 · {draft.drawing ? "등록됨" : "없음"}</button>}<button type="button" onClick={onNew}><Plus size={14} />새 부품</button></header>
+    <header><strong>{draft.id ? t("부품 수정") : t("새 부품 등록")}</strong>{draft.category === "housing" && <button type="button" className={draft.drawing ? "has-drawing" : ""} onClick={() => setSymbolEditorOpen(true)}><FileImage size={14} />{t("2D 도면")} · {draft.drawing ? t("등록됨") : t("없음")}</button>}<button type="button" onClick={onNew}><Plus size={14} />{t("새 부품")}</button></header>
     <div className="hd2-library-fields">
-      <label><span>카테고리</span><select aria-label="라이브러리 카테고리" value={draft.category} onChange={(event) => changeCategory(event.target.value as LibraryPartCategory2D)}><option value="housing">HOUSING</option><option value="wire">WIRE</option><option value="cable">CABLE</option></select></label>
-      <label><span>파트명</span><input aria-label="라이브러리 파트명" value={draft.name} onChange={(event) => setValue({ name: event.target.value })} /></label>
-      <label><span>파트번호</span><input aria-label="라이브러리 파트번호" value={draft.partNumber} onChange={(event) => setValue({ partNumber: event.target.value })} /></label>
-      <label><span>제조사</span><input aria-label="라이브러리 제조사" value={draft.manufacturer} onChange={(event) => setValue({ manufacturer: event.target.value })} /></label>
-      {draft.category === "housing" ? <label><span>핀 수</span><input aria-label="라이브러리 핀 수" type="number" min="1" max="256" value={draft.pins.length} onChange={(event) => setValue({ pins: resizeLibraryPins(draft.pins, Number(event.target.value)) })} /></label> : <>
-        <label><span>외경 (mm)</span><input aria-label="라이브러리 외경" type="number" min="0.01" step="0.01" value={draft.outerDiameterMm ?? ""} onChange={(event) => setValue({ outerDiameterMm: Number(event.target.value) })} /></label>
-        <label><span>{draft.category === "wire" ? "도체 수" : "코어 수"}</span><input aria-label="라이브러리 코어 수" type="number" min={draft.category === "wire" ? 1 : 2} max={draft.category === "wire" ? 1 : 256} disabled={draft.category === "wire"} value={draft.cores.length} onChange={(event) => setValue({ cores: resizeLibraryCores(draft.cores, Number(event.target.value)) })} /></label>
+      <label><span>{t("카테고리")}</span><select aria-label={t("라이브러리 카테고리")} value={draft.category} onChange={(event) => changeCategory(event.target.value as LibraryPartCategory2D)}><option value="housing">HOUSING</option><option value="wire">WIRE</option><option value="cable">CABLE</option></select></label>
+      <label><span>{t("파트명")}</span><input aria-label={t("라이브러리 파트명")} value={draft.name} onChange={(event) => setValue({ name: event.target.value })} /></label>
+      <label><span>{t("파트번호")}</span><input aria-label={t("라이브러리 파트번호")} value={draft.partNumber} onChange={(event) => setValue({ partNumber: event.target.value })} /></label>
+      <label><span>{t("제조사")}</span><input aria-label={t("라이브러리 제조사")} value={draft.manufacturer} onChange={(event) => setValue({ manufacturer: event.target.value })} /></label>
+      {draft.category === "housing" ? <label><span>{t("핀 수")}</span><input aria-label={t("라이브러리 핀 수")} type="number" min="1" max="256" value={draft.pins.length} onChange={(event) => setValue({ pins: resizeLibraryPins(draft.pins, Number(event.target.value)) })} /></label> : <>
+        <label><span>{t("외경 (mm)")}</span><input aria-label={t("라이브러리 외경")} type="number" min="0.01" step="0.01" value={draft.outerDiameterMm ?? ""} onChange={(event) => setValue({ outerDiameterMm: Number(event.target.value) })} /></label>
+        <label><span>{draft.category === "wire" ? t("도체 수") : t("코어 수")}</span><input aria-label={t("라이브러리 코어 수")} type="number" min={draft.category === "wire" ? 1 : 2} max={draft.category === "wire" ? 1 : 256} disabled={draft.category === "wire"} value={draft.cores.length} onChange={(event) => setValue({ cores: resizeLibraryCores(draft.cores, Number(event.target.value)) })} /></label>
       </>}
-      <label className="is-wide"><span>설명</span><input value={draft.description} onChange={(event) => setValue({ description: event.target.value })} /></label>
+      <label className="is-wide"><span>{t("설명")}</span><input value={draft.description} onChange={(event) => setValue({ description: event.target.value })} /></label>
     </div>
     {draft.category === "housing" && draft.drawing && <DrawingPreview draft={draft} />}
     {draft.category === "housing" ? <div className="hd2-library-pins"><h3>PIN DEFINITION · {draft.pins.length}</h3><div>
-      {draft.pins.map((pin, index) => <label key={index}><b>{index + 1}</b><input aria-label={`라이브러리 ${index + 1}번 핀 번호`} value={pin.number} onChange={(event) => setValue({ pins: draft.pins.map((item, itemIndex) => itemIndex === index ? { ...item, number: event.target.value } : item) })} /><input aria-label={`라이브러리 ${index + 1}번 핀 이름`} value={pin.name} onChange={(event) => setValue({ pins: draft.pins.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /></label>)}
+      {draft.pins.map((pin, index) => <label key={index}><b>{index + 1}</b><input aria-label={t("라이브러리 {index}번 핀 번호", { index: index + 1 })} value={pin.number} onChange={(event) => setValue({ pins: draft.pins.map((item, itemIndex) => itemIndex === index ? { ...item, number: event.target.value } : item) })} /><input aria-label={t("라이브러리 {index}번 핀 이름", { index: index + 1 })} value={pin.name} onChange={(event) => setValue({ pins: draft.pins.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /></label>)}
     </div></div> : <div className="hd2-library-pins hd2-library-cores"><h3>{draft.category === "wire" ? "CONDUCTOR DEFINITION" : "CORE DEFINITION"} · {draft.cores.length}</h3><div>
-      {draft.cores.map((core, index) => <label key={index}><b>{index + 1}</b><input aria-label={`라이브러리 ${index + 1}번 코어 이름`} value={core.name} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /><input aria-label={`라이브러리 ${index + 1}번 코어 색상`} value={core.color} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value.toUpperCase() } : item) })} /><input aria-label={`라이브러리 ${index + 1}번 코어 규격`} value={core.gauge} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, gauge: event.target.value } : item) })} /></label>)}
+      {draft.cores.map((core, index) => <label key={index}><b>{index + 1}</b><input aria-label={t("라이브러리 {index}번 코어 이름", { index: index + 1 })} value={core.name} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, name: event.target.value } : item) })} /><input aria-label={t("라이브러리 {index}번 코어 색상", { index: index + 1 })} value={core.color} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, color: event.target.value.toUpperCase() } : item) })} /><input aria-label={t("라이브러리 {index}번 코어 규격", { index: index + 1 })} value={core.gauge} onChange={(event) => setValue({ cores: draft.cores.map((item, itemIndex) => itemIndex === index ? { ...item, gauge: event.target.value } : item) })} /></label>)}
     </div></div>}
-    <footer><button type="button" disabled={!draft.id || disabled} className="is-danger" onClick={onDelete}><Trash2 size={14} />삭제</button><button type="button" disabled={disabled} className="is-primary" onClick={onSave}><Save size={14} />부품 저장</button></footer>
-    {symbolEditorOpen && <PartSymbolEditor draft={draft} onClose={() => setSymbolEditorOpen(false)} onApply={(next) => { onDraftChange(next); setSymbolEditorOpen(false); }} />}
+    <footer><button type="button" disabled={!draft.id || disabled} className="is-danger" onClick={onDelete}><Trash2 size={14} />{t("삭제")}</button><button type="button" disabled={disabled} className="is-primary" onClick={onSave}><Save size={14} />{t("부품 저장")}</button></footer>
+    {symbolEditorOpen && <Suspense fallback={<div className="hd2-dialog-backdrop"><section className="hd2-dialog" aria-busy="true"><div className="hd2-dialog-body"><p>{t("편집기를 불러오는 중입니다.")}</p></div></section></div>}><PartSymbolEditor draft={draft} onClose={() => setSymbolEditorOpen(false)} onApply={(next) => { onDraftChange(next); setSymbolEditorOpen(false); }} /></Suspense>}
   </section>;
 }
 
@@ -262,13 +265,14 @@ type ConnectorPickerProps = {
 };
 
 export function ConnectorPickerDialog({ summary, onCancel, onOpenLibrary, onSubmit, onKindChange }: ConnectorPickerProps) {
+  useLocale();
   const [mode, setMode] = useState<"library" | "manual">(summary ? "library" : "manual");
   const [query, setQuery] = useState("");
   const [parts, setParts] = useState<LibraryPart2D[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [manual, setManual] = useState<ConnectorDraft>({ name: "새 커넥터", partNumber: "", manufacturer: "", pinCount: 4 });
+  const [manual, setManual] = useState<ConnectorDraft>(() => ({ name: t("새 커넥터"), partNumber: "", manufacturer: "", pinCount: 4 }));
   const selected = useMemo(() => parts.find((part) => part.id === selectedId), [parts, selectedId]);
 
   const search = useCallback(async () => {
@@ -290,29 +294,33 @@ export function ConnectorPickerDialog({ summary, onCancel, onOpenLibrary, onSubm
     if (mode === "library" && summary) void search();
   }, [mode, summary?.path]);
 
-  return <div className="hd2-dialog-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
-    <form className={`hd2-dialog hd2-connector-picker${onKindChange ? " is-unified" : ""}`} role="dialog" aria-label={onKindChange ? "부품 추가" : "커넥터 추가"} onSubmit={(event) => {
+  return <Modal
+    as="form"
+    label={onKindChange ? t("부품 추가") : t("커넥터 추가")}
+    className={`hd2-dialog hd2-connector-picker${onKindChange ? " is-unified" : ""}`}
+    onClose={onCancel}
+    onSubmit={(event) => {
       event.preventDefault();
       if (mode === "library" && selected && summary) onSubmit(libraryPartToConnectorDraft(selected, summary));
       if (mode === "manual") onSubmit(manual);
-    }}>
-      <header><strong>{onKindChange ? "부품 추가" : "커넥터 추가"}</strong><span>{mode === "library" ? "외부 라이브러리 부품의 스냅샷을 배치합니다." : "새 2D 부품 인스턴스를 만듭니다."}</span></header>
+    }}
+  >
+      <header><strong>{onKindChange ? t("부품 추가") : t("커넥터 추가")}</strong><span>{mode === "library" ? t("외부 라이브러리 부품의 스냅샷을 배치합니다.") : t("새 2D 부품 인스턴스를 만듭니다.")}</span></header>
       {onKindChange && <PartAddTabs active="housing" onChange={onKindChange} />}
-      <div className="hd2-dialog-tabs"><button type="button" className={mode === "library" ? "is-selected" : ""} disabled={!summary} onClick={() => setMode("library")}>부품 라이브러리</button><button type="button" className={mode === "manual" ? "is-selected" : ""} onClick={() => setMode("manual")}>직접 입력</button><button type="button" onClick={onOpenLibrary}>라이브러리 관리</button></div>
+      <div className="hd2-dialog-tabs"><button type="button" className={mode === "library" ? "is-selected" : ""} disabled={!summary} onClick={() => setMode("library")}>{t("부품 라이브러리")}</button><button type="button" className={mode === "manual" ? "is-selected" : ""} onClick={() => setMode("manual")}>{t("직접 입력")}</button><button type="button" onClick={onOpenLibrary}>{t("라이브러리 관리")}</button></div>
       {mode === "library" ? <div className="hd2-picker-library">
-        <div className="hd2-picker-search"><Search size={14} /><input aria-label="커넥터 라이브러리 검색" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void search(); } }} /><button type="button" onClick={() => void search()}>검색</button></div>
-        {loading && <div className="hd2-picker-loading">검색 중...</div>}
+        <div className="hd2-picker-search"><Search size={14} /><input aria-label={t("커넥터 라이브러리 검색")} value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void search(); } }} /><button type="button" onClick={() => void search()}>{t("검색")}</button></div>
+        {loading && <div className="hd2-picker-loading">{t("검색 중...")}</div>}
         {error && <div className="hd2-library-error">{error}</div>}
         <div>{parts.map((part) => <button type="button" className={selectedId === part.id ? "is-selected" : ""} key={part.id} onClick={() => setSelectedId(part.id)} onDoubleClick={() => onSubmit(libraryPartToConnectorDraft(part, summary!))}><LibraryPartThumbnail part={part} /><span>{part.manufacturer}</span><strong>{part.partNumber}</strong><em>{part.name}</em><small>{part.pins.length}P</small></button>)}</div>
       </div> : <div className="hd2-picker-manual">
-        <DialogField label="파트명" value={manual.name} onChange={(name) => setManual((current) => ({ ...current, name }))} />
-        <DialogField label="파트번호" value={manual.partNumber} onChange={(partNumber) => setManual((current) => ({ ...current, partNumber }))} />
-        <DialogField label="제조사" value={manual.manufacturer} onChange={(manufacturer) => setManual((current) => ({ ...current, manufacturer }))} />
-        <label className="hd2-field"><span>핀 수</span><input aria-label="핀 수" type="number" min="1" max="256" value={manual.pinCount} onChange={(event) => setManual((current) => ({ ...current, pinCount: Number(event.target.value) }))} /></label>
+        <DialogField label={t("파트명")} value={manual.name} onChange={(name) => setManual((current) => ({ ...current, name }))} />
+        <DialogField label={t("파트번호")} value={manual.partNumber} onChange={(partNumber) => setManual((current) => ({ ...current, partNumber }))} />
+        <DialogField label={t("제조사")} value={manual.manufacturer} onChange={(manufacturer) => setManual((current) => ({ ...current, manufacturer }))} />
+        <label className="hd2-field"><span>{t("핀 수")}</span><input aria-label={t("핀 수")} type="number" min="1" max="256" value={manual.pinCount} onChange={(event) => setManual((current) => ({ ...current, pinCount: Number(event.target.value) }))} /></label>
       </div>}
-      <footer><button type="button" onClick={onCancel}>취소</button><button type="submit" className="is-primary" disabled={mode === "library" && !selected}><Plus size={15} />추가</button></footer>
-    </form>
-  </div>;
+      <footer><button type="button" onClick={onCancel}>{t("취소")}</button><button type="submit" className="is-primary" disabled={mode === "library" && !selected}><Plus size={15} />{t("추가")}</button></footer>
+  </Modal>;
 }
 
 function partCountLabel(part: LibraryPart2D) {

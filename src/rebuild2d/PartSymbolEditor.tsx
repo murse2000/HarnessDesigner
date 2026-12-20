@@ -2,11 +2,13 @@ import { ClipboardPaste, FileUp, Focus, MousePointer2, Palette, Rotate3D, Trash2
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
 import { drawingPathData, extractPartDrawing, normalizeRectangle, parseDxfDrawing, partDrawingStrokeWidth, type ParsedDxf2D, type Rectangle2D } from "./dxfSymbol";
 import type { ModelAsset } from "../domain/types";
-import { importStepAsset } from "../three/stepImport";
 import type { LibraryPartDraft2D } from "./library";
+import { Modal } from "./Modal";
+import { t, useLocale } from "./i18n";
 import type { PartDrawingEditorState2D, PinAnchor2D, Point2D } from "./model";
 import { extractRasterPartDrawing, parseImageDrawing, type ParsedRaster2D } from "./pdfSymbol";
 import { extractStepShadedPartDrawing, projectStepDrawing, stepSurfaceDefaultColor, stepSurfaceFill, type ParsedStepDrawing2D, type StepDrawingRotation, type StepRenderMode } from "./stepSymbol";
+import { importStepAssetOffThread, projectStepDrawingOffThread } from "./stepWorkerClient";
 
 type EditorMode = "select" | "pins" | "rotate" | "color";
 type ViewBox2D = Rectangle2D;
@@ -27,9 +29,11 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
   onClose: () => void;
   purpose?: "part" | "drawing";
 }) {
+  useLocale();
   const initial = useMemo(() => existingDrawingAsParsed(draft), []);
   const svgRef = useRef<SVGSVGElement>(null);
   const drawingInputRef = useRef<HTMLInputElement>(null);
+  const projectionSequenceRef = useRef(0);
   const stepDragRef = useRef<{
     pointerId: number;
     clientX: number;
@@ -80,16 +84,22 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
         setStepAsset(null);
         resetImportedDrawing(await parseImageDrawing(file, file.name));
       } else if (isStepFile(file)) {
-        const asset = await importStepAsset(new Uint8Array(await file.arrayBuffer()), file.name);
-        const rotation = { x: 0, y: 0, z: 0 };
-        const colors = Object.fromEntries(asset.meshes.map((_, index) => [String(index), stepSurfaceDefaultColor(asset, index)]));
-        setStepAsset(asset);
-        setStepRotation(rotation);
-        setStepRenderMode("shaded");
-        setStepSurfaceColors(colors);
-        setActiveStepSurface(0);
-        resetImportedDrawing(projectStepDrawing(asset, rotation));
-        setMode("rotate");
+        setStepLoading(true);
+        try {
+          const asset = await importStepAssetOffThread(new Uint8Array(await file.arrayBuffer()), file.name);
+          const rotation = { x: 0, y: 0, z: 0 };
+          const colors = Object.fromEntries(asset.meshes.map((_, index) => [String(index), stepSurfaceDefaultColor(asset, index)]));
+          const projected = await projectStepDrawingOffThread(asset, rotation);
+          setStepAsset(asset);
+          setStepRotation(rotation);
+          setStepRenderMode("shaded");
+          setStepSurfaceColors(colors);
+          setActiveStepSurface(0);
+          resetImportedDrawing(projected);
+          setMode("rotate");
+        } finally {
+          setStepLoading(false);
+        }
       } else {
         setStepAsset(null);
         resetImportedDrawing(parseDxfDrawing(await file.text(), file.name));
@@ -104,33 +114,35 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
     setStepSurfaceColors((current) => ({ ...current, [String(activeStepSurface)]: color }));
   };
 
-  const applyStepRotation = (rotation: StepDrawingRotation) => {
+  const applyStepRotation = async (rotation: StepDrawingRotation) => {
     if (!stepAsset) return;
+    const sequence = ++projectionSequenceRef.current;
     try {
-      const loaded = projectStepDrawing(stepAsset, rotation);
+      const loaded = await projectStepDrawingOffThread(stepAsset, rotation);
+      if (sequence !== projectionSequenceRef.current) return;
       setStepRotation(rotation);
       setParsed(loaded);
       setViewBox((current) => centerViewBoxOnBounds(current, loaded.bounds));
       setError("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (sequence === projectionSequenceRef.current) setError(reason instanceof Error ? reason.message : String(reason));
     }
   };
 
   const updateStepRotation = (axis: keyof StepDrawingRotation, value: number) => {
     if (!Number.isFinite(value)) return;
-    applyStepRotation({ ...stepRotation, [axis]: normalizeDegrees(value) });
+    void applyStepRotation({ ...stepRotation, [axis]: normalizeDegrees(value) });
   };
 
   const pasteClipboardImage = async () => {
     setError("");
     try {
-      if (!navigator.clipboard?.read) throw new Error("클립보드 읽기를 지원하지 않습니다. ⌘/Ctrl+V를 사용하세요.");
+      if (!navigator.clipboard?.read) throw new Error(t("클립보드 읽기를 지원하지 않습니다. ⌘/Ctrl+V를 사용하세요."));
       const items = await navigator.clipboard.read();
       const imageType = items.flatMap((item) => item.types).find((type) => type.startsWith("image/"));
       const item = items.find((candidate) => imageType && candidate.types.includes(imageType));
-      if (!imageType || !item) throw new Error("클립보드에 이미지가 없습니다.");
-      resetImportedDrawing(await parseImageDrawing(await item.getType(imageType), "클립보드 이미지.png"));
+      if (!imageType || !item) throw new Error(t("클립보드에 이미지가 없습니다."));
+      resetImportedDrawing(await parseImageDrawing(await item.getType(imageType), t("클립보드 이미지.png")));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -140,12 +152,14 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
     const savedAsset = initial.stepAsset;
     if (!savedAsset?.sourceDataBase64 || savedAsset.meshes.length > 0) return;
     let cancelled = false;
-    void importStepAsset(base64ToBytes(savedAsset.sourceDataBase64), savedAsset.sourceName)
-      .then((loaded) => {
+    void importStepAssetOffThread(base64ToBytes(savedAsset.sourceDataBase64), savedAsset.sourceName)
+      .then(async (loaded) => {
         if (cancelled) return;
         const hydrated = { ...loaded, id: savedAsset.id };
+        const projected = await projectStepDrawingOffThread(hydrated, initial.stepRotation);
+        if (cancelled) return;
         setStepAsset(hydrated);
-        setParsed(projectStepDrawing(hydrated, initial.stepRotation));
+        setParsed(projected);
         setStepLoading(false);
       })
       .catch((reason) => {
@@ -162,7 +176,7 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
         .find((item) => item.type.startsWith("image/"))?.getAsFile();
       if (!file) return;
       event.preventDefault();
-      void parseImageDrawing(file, file.name || "클립보드 이미지.png")
+      void parseImageDrawing(file, file.name || t("클립보드 이미지.png"))
         .then(resetImportedDrawing)
         .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)));
     };
@@ -218,15 +232,7 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
         0.4,
         event.altKey,
       );
-      try {
-        const loaded = projectStepDrawing(stepAsset, rotation);
-        setStepRotation(rotation);
-        setParsed(loaded);
-        setViewBox((current) => centerViewBoxOnBounds(current, loaded.bounds));
-        setError("");
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : String(reason));
-      }
+      void applyStepRotation(rotation);
       return;
     }
     const point = toDrawingPoint(event.clientX, event.clientY);
@@ -267,7 +273,7 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
 
   const autoPlacePins = () => {
     if (!selection) {
-      setError("커넥터 투상도 영역을 먼저 선택하세요.");
+      setError(t("커넥터 투상도 영역을 먼저 선택하세요."));
       return;
     }
     const normalized = normalizeRectangle(selection);
@@ -281,11 +287,11 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
 
   const apply = async () => {
     if (!parsed || !selection) {
-      setError("도면 파일을 불러오고 커넥터 투상도 영역을 선택하세요.");
+      setError(t("도면 파일을 불러오고 커넥터 투상도 영역을 선택하세요."));
       return;
     }
     if (!draft.drawing && pinPoints.some((point) => !point)) {
-      setError("모든 핀 접속점을 배치하세요.");
+      setError(t("모든 핀 접속점을 배치하세요."));
       return;
     }
     try {
@@ -343,30 +349,29 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
     y: parsed.bounds.y + parsed.bounds.height / 2,
   } : null;
   const guideRadius = parsed ? Math.max(parsed.bounds.width, parsed.bounds.height) * 0.58 : 0;
-  const editorTitle = purpose === "drawing" ? "STEP 도면 객체 편집기" : "커넥터 2D 심벌 편집기";
+  const editorTitle = purpose === "drawing" ? t("STEP 도면 객체 편집기") : t("커넥터 2D 심벌 편집기");
 
-  return <div className="hd2-dialog-backdrop hd2-symbol-editor-backdrop">
-    <section className="hd2-symbol-editor" role="dialog" aria-label={editorTitle}>
+  return <Modal label={editorTitle} className="hd2-symbol-editor" backdropClassName="hd2-symbol-editor-backdrop" onClose={onClose}>
       <header>
-        <div><strong>{editorTitle}</strong><span>{purpose === "drawing" ? draft.drawing ? "저장된 STEP 각도와 표면 색상을 수정해 같은 객체에 적용합니다." : "STEP 각도와 표면 색상을 정한 뒤 투영 객체를 도면에 추가합니다." : "DXF·이미지 또는 STEP 투영에서 필요한 투상도와 핀 접속점을 지정합니다."}</span></div>
-        <button type="button" onClick={() => drawingInputRef.current?.click()}><FileUp size={14} />도면 / STEP 열기</button>
-        <button type="button" onClick={() => void pasteClipboardImage()}><ClipboardPaste size={14} />클립보드 이미지</button>
+        <div><strong>{editorTitle}</strong><span>{purpose === "drawing" ? draft.drawing ? t("저장된 STEP 각도와 표면 색상을 수정해 같은 객체에 적용합니다.") : t("STEP 각도와 표면 색상을 정한 뒤 투영 객체를 도면에 추가합니다.") : t("DXF·이미지 또는 STEP 투영에서 필요한 투상도와 핀 접속점을 지정합니다.")}</span></div>
+        <button type="button" onClick={() => drawingInputRef.current?.click()}><FileUp size={14} />{t("도면 / STEP 열기")}</button>
+        <button type="button" onClick={() => void pasteClipboardImage()}><ClipboardPaste size={14} />{t("클립보드 이미지")}</button>
         <input ref={drawingInputRef} className="hd2-symbol-file-input" type="file" accept=".dxf,.png,.jpg,.jpeg,.webp,.step,.stp,image/png,image/jpeg,image/webp" onChange={(event) => void importDrawing(event.target.files?.[0])} />
-        <button type="button" onClick={onClose}>닫기</button>
+        <button type="button" onClick={onClose}>{t("닫기")}</button>
       </header>
       <div className="hd2-symbol-toolbar">
-        {stepAsset && <button type="button" className={mode === "rotate" ? "is-selected" : ""} onClick={() => setMode("rotate")}><Rotate3D size={14} />마우스 회전</button>}
-        {stepAsset && <button type="button" onClick={rotateStepQuarterTurn} title="Z축으로 90° 회전 (R)">R · 90°</button>}
-        {stepAsset && <button type="button" className={mode === "color" ? "is-selected" : ""} onClick={() => { setStepRenderMode("shaded"); setMode("color"); }}><Palette size={14} />표면 색상</button>}
-        <button type="button" className={mode === "select" ? "is-selected" : ""} onClick={() => setMode("select")}><MousePointer2 size={14} />영역 선택</button>
-        {purpose === "part" && <button type="button" className={mode === "pins" ? "is-selected" : ""} onClick={() => setMode("pins")}><Focus size={14} />핀 배치</button>}
-        {purpose === "part" && <button type="button" onClick={autoPlacePins}>핀 자동 배치</button>}
-        <button type="button" onClick={() => parsed && setViewBox(padBounds(parsed.bounds, 0.035))}>전체 보기</button>
-        {stepAsset && <div className="hd2-step-standard-views" role="group" aria-label="STEP 기준면"><b>기준면</b>{STEP_STANDARD_VIEWS.map((view) => <button type="button" key={view.name} className={sameStepRotation(stepRotation, view.rotation) ? "is-selected" : ""} onClick={() => applyStepRotation({ ...view.rotation })}>{view.name}</button>)}</div>}
-        {stepAsset && <div className="hd2-symbol-step-rotation"><b>미세 조정</b>{(["x", "y", "z"] as const).map((axis) => <label key={axis}><span>{axis.toUpperCase()}</span><button type="button" aria-label={`STEP ${axis.toUpperCase()} -5도`} onClick={() => updateStepRotation(axis, stepRotation[axis] - 5)}>−</button><input aria-label={`STEP ${axis.toUpperCase()} 회전`} type="number" step="1" value={stepRotation[axis]} onChange={(event) => updateStepRotation(axis, Number(event.target.value))} /><button type="button" aria-label={`STEP ${axis.toUpperCase()} +5도`} onClick={() => updateStepRotation(axis, stepRotation[axis] + 5)}>+</button><em>°</em></label>)}</div>}
-        {stepAsset && <div className="hd2-symbol-render-mode"><b>표현</b><button type="button" className={stepRenderMode === "shaded" ? "is-selected" : ""} onClick={() => setStepRenderMode("shaded")}>음영</button><button type="button" className={stepRenderMode === "technical" ? "is-selected" : ""} onClick={() => setStepRenderMode("technical")}>기술도면</button></div>}
-        {parsed && parsed.paths.length > 0 && <label className="hd2-symbol-outline-strength"><span>선 강도</span><input aria-label="윤곽선 강도" type="range" min="0.5" max="4" step="0.1" value={outlineStrength} onChange={(event) => setOutlineStrength(Number(event.target.value))} /><b>{outlineStrength.toFixed(1)}×</b></label>}
-        <span>{parsed ? isParsedRaster(parsed) ? `${parsed.sourceName} · 이미지` : `${parsed.sourceName} · 형상 ${parsed.paths.length}개` : "도면 또는 STEP 파일을 불러오거나 이미지를 붙여넣으세요."}</span>
+        {stepAsset && <button type="button" className={mode === "rotate" ? "is-selected" : ""} onClick={() => setMode("rotate")}><Rotate3D size={14} />{t("마우스 회전")}</button>}
+        {stepAsset && <button type="button" onClick={rotateStepQuarterTurn} title={t("Z축으로 90° 회전 (R)")}>R · 90°</button>}
+        {stepAsset && <button type="button" className={mode === "color" ? "is-selected" : ""} onClick={() => { setStepRenderMode("shaded"); setMode("color"); }}><Palette size={14} />{t("표면 색상")}</button>}
+        <button type="button" className={mode === "select" ? "is-selected" : ""} onClick={() => setMode("select")}><MousePointer2 size={14} />{t("영역 선택")}</button>
+        {purpose === "part" && <button type="button" className={mode === "pins" ? "is-selected" : ""} onClick={() => setMode("pins")}><Focus size={14} />{t("핀 배치")}</button>}
+        {purpose === "part" && <button type="button" onClick={autoPlacePins}>{t("핀 자동 배치")}</button>}
+        <button type="button" onClick={() => parsed && setViewBox(padBounds(parsed.bounds, 0.035))}>{t("전체 보기")}</button>
+        {stepAsset && <div className="hd2-step-standard-views" role="group" aria-label={t("STEP 기준면")}><b>{t("기준면")}</b>{STEP_STANDARD_VIEWS.map((view) => <button type="button" key={view.name} className={sameStepRotation(stepRotation, view.rotation) ? "is-selected" : ""} onClick={() => applyStepRotation({ ...view.rotation })}>{t(view.name)}</button>)}</div>}
+        {stepAsset && <div className="hd2-symbol-step-rotation"><b>{t("미세 조정")}</b>{(["x", "y", "z"] as const).map((axis) => <label key={axis}><span>{axis.toUpperCase()}</span><button type="button" aria-label={t("STEP {axis} -5도", { axis: axis.toUpperCase() })} onClick={() => updateStepRotation(axis, stepRotation[axis] - 5)}>−</button><input aria-label={t("STEP {axis} 회전", { axis: axis.toUpperCase() })} type="number" step="1" value={stepRotation[axis]} onChange={(event) => updateStepRotation(axis, Number(event.target.value))} /><button type="button" aria-label={t("STEP {axis} +5도", { axis: axis.toUpperCase() })} onClick={() => updateStepRotation(axis, stepRotation[axis] + 5)}>+</button><em>°</em></label>)}</div>}
+        {stepAsset && <div className="hd2-symbol-render-mode"><b>{t("표현")}</b><button type="button" className={stepRenderMode === "shaded" ? "is-selected" : ""} onClick={() => setStepRenderMode("shaded")}>{t("음영")}</button><button type="button" className={stepRenderMode === "technical" ? "is-selected" : ""} onClick={() => setStepRenderMode("technical")}>{t("기술도면")}</button></div>}
+        {parsed && parsed.paths.length > 0 && <label className="hd2-symbol-outline-strength"><span>{t("선 강도")}</span><input aria-label={t("윤곽선 강도")} type="range" min="0.5" max="4" step="0.1" value={outlineStrength} onChange={(event) => setOutlineStrength(Number(event.target.value))} /><b>{outlineStrength.toFixed(1)}×</b></label>}
+        <span>{parsed ? isParsedRaster(parsed) ? t("{name} · 이미지", { name: parsed.sourceName }) : t("{name} · 형상 {count}개", { name: parsed.sourceName, count: parsed.paths.length }) : t("도면 또는 STEP 파일을 불러오거나 이미지를 붙여넣으세요.")}</span>
       </div>
       <div className="hd2-symbol-body">
         <div className="hd2-symbol-canvas">
@@ -405,7 +410,7 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
             <g className={`hd2-symbol-source${stepAsset ? " is-step-source" : ""}`} style={{ strokeWidth: partDrawingStrokeWidth(outlineStrength) }}>
               {parsed.paths.map((path, index) => <path key={index} d={drawingPathData(path)} />)}
             </g>
-            {stepAsset && mode === "rotate" && guideCenter && <g className="hd2-step-rotation-guide" aria-label="STEP 회전 가이드">
+            {stepAsset && mode === "rotate" && guideCenter && <g className="hd2-step-rotation-guide" aria-label={t("STEP 회전 가이드")}>
               <circle cx={guideCenter.x} cy={guideCenter.y} r={guideRadius} />
               <line x1={guideCenter.x - guideRadius} y1={guideCenter.y} x2={guideCenter.x + guideRadius} y2={guideCenter.y} />
               <line x1={guideCenter.x} y1={guideCenter.y - guideRadius} x2={guideCenter.x} y2={guideCenter.y + guideRadius} />
@@ -417,20 +422,19 @@ export function PartSymbolEditor({ draft, onApply, onClose, purpose = "part" }: 
               <circle cx={point.x} cy={point.y} r={strokeWidth * 6} onPointerDown={(event) => { event.stopPropagation(); setActivePin(index); setDragPin(index); svgRef.current?.setPointerCapture(event.pointerId); }} />
               <text x={point.x + strokeWidth * 8} y={point.y - strokeWidth * 8} style={{ fontSize: strokeWidth * 11 }}>{draft.pins[index].number}</text>
             </g>)}
-          </svg> : <div className="hd2-symbol-empty"><FileUp size={40} /><strong>DXF, 이미지 또는 STEP 파일을 불러오세요.</strong><span>STEP은 마우스로 각도를 맞춘 뒤 필요한 영역을 선택할 수 있습니다.</span></div>}
-          {stepAsset && mode === "rotate" && <div className="hd2-step-gesture-help"><Rotate3D size={14} /><span><b>드래그</b> 가로 Y / 세로 X · 5° 스냅</span><span><b>Shift</b> Z 회전</span><span><b>Alt</b> 미세 회전</span></div>}
+          </svg> : <div className="hd2-symbol-empty"><FileUp size={40} /><strong>{t("DXF, 이미지 또는 STEP 파일을 불러오세요.")}</strong><span>{t("STEP은 마우스로 각도를 맞춘 뒤 필요한 영역을 선택할 수 있습니다.")}</span></div>}
+          {stepAsset && mode === "rotate" && <div className="hd2-step-gesture-help"><Rotate3D size={14} /><span><b>{t("드래그")}</b> {t("가로 Y / 세로 X · 5° 스냅")}</span><span><b>Shift</b> {t("Z 회전")}</span><span><b>Alt</b> {t("미세 회전")}</span></div>}
         </div>
         <aside>
-          <section><h3>1. 투상도 영역</h3><p>필요한 커넥터 투상도를 사각형으로 감싸세요. 도면 테두리와 표는 영역 밖으로 제외합니다.</p>{selection && <dl><dt>원본 폭</dt><dd>{Math.abs(selection.width).toFixed(3)}</dd><dt>원본 높이</dt><dd>{Math.abs(selection.height).toFixed(3)}</dd></dl>}</section>
-          {purpose === "part" && <section><h3>2. 핀 접속점 · {pinPoints.filter(Boolean).length}/{draft.pins.length}</h3><p>핀 배치 모드에서 도면을 클릭하거나 핸들을 드래그하세요.</p><div className="hd2-symbol-pin-list">{draft.pins.map((pin, index) => <button type="button" key={index} className={activePin === index ? "is-selected" : ""} onClick={() => { setMode("pins"); setActivePin(index); }}><b>{pin.number}</b><span>{pin.name}</span><em>{pinPoints[index] ? "배치됨" : "미배치"}</em></button>)}</div>{draft.pins[activePin] && <label><span>선 인출 방향</span><select value={directionName(pinDirections[activePin])} onChange={(event) => setPinDirections((current) => current.map((item, index) => index === activePin ? directionFromName(event.target.value) : item))}><option value="right">오른쪽</option><option value="left">왼쪽</option><option value="up">위쪽</option><option value="down">아래쪽</option></select></label>}</section>}
-          {stepAsset && <section><h3>3. STEP 표면 색상</h3><p>표면 색상 모드에서 커넥터 면을 클릭한 뒤 색상을 지정하세요.</p><label><span>선택 영역</span><select aria-label="STEP 표면 영역" value={activeStepSurface} onChange={(event) => setActiveStepSurface(Number(event.target.value))}>{stepAsset.meshes.map((mesh, index) => <option key={index} value={index}>{mesh.name || `영역 ${index + 1}`}</option>)}</select></label><label><span>표면 색상</span><input aria-label="STEP 표면 색상" type="color" value={stepSurfaceColors[String(activeStepSurface)] ?? stepSurfaceDefaultColor(stepAsset, activeStepSurface)} onChange={(event) => updateStepSurfaceColor(event.target.value)} /></label></section>}
-          {parsed && parsed.unsupported.length > 0 && <section className="hd2-symbol-warning"><h3>제외·근사 형상</h3><p>묵시적으로 삭제하지 않고 결과에 기록합니다.</p><ul>{parsed.unsupported.map((item) => <li key={item.type}>{item.type} · {item.count}</li>)}</ul></section>}
+          <section><h3>{t("1. 투상도 영역")}</h3><p>{t("필요한 커넥터 투상도를 사각형으로 감싸세요. 도면 테두리와 표는 영역 밖으로 제외합니다.")}</p>{selection && <dl><dt>{t("원본 폭")}</dt><dd>{Math.abs(selection.width).toFixed(3)}</dd><dt>{t("원본 높이")}</dt><dd>{Math.abs(selection.height).toFixed(3)}</dd></dl>}</section>
+          {purpose === "part" && <section><h3>{t("2. 핀 접속점")} · {pinPoints.filter(Boolean).length}/{draft.pins.length}</h3><p>{t("핀 배치 모드에서 도면을 클릭하거나 핸들을 드래그하세요.")}</p><div className="hd2-symbol-pin-list">{draft.pins.map((pin, index) => <button type="button" key={index} className={activePin === index ? "is-selected" : ""} onClick={() => { setMode("pins"); setActivePin(index); }}><b>{pin.number}</b><span>{pin.name}</span><em>{pinPoints[index] ? t("배치됨") : t("미배치")}</em></button>)}</div>{draft.pins[activePin] && <label><span>{t("선 인출 방향")}</span><select value={directionName(pinDirections[activePin])} onChange={(event) => setPinDirections((current) => current.map((item, index) => index === activePin ? directionFromName(event.target.value) : item))}><option value="right">{t("오른쪽")}</option><option value="left">{t("왼쪽")}</option><option value="up">{t("위쪽")}</option><option value="down">{t("아래쪽")}</option></select></label>}</section>}
+          {stepAsset && <section><h3>{t("3. STEP 표면 색상")}</h3><p>{t("표면 색상 모드에서 커넥터 면을 클릭한 뒤 색상을 지정하세요.")}</p><label><span>{t("선택 영역")}</span><select aria-label={t("STEP 표면 영역")} value={activeStepSurface} onChange={(event) => setActiveStepSurface(Number(event.target.value))}>{stepAsset.meshes.map((mesh, index) => <option key={index} value={index}>{mesh.name || t("영역 {index}", { index: index + 1 })}</option>)}</select></label><label><span>{t("표면 색상")}</span><input aria-label={t("STEP 표면 색상")} type="color" value={stepSurfaceColors[String(activeStepSurface)] ?? stepSurfaceDefaultColor(stepAsset, activeStepSurface)} onChange={(event) => updateStepSurfaceColor(event.target.value)} /></label></section>}
+          {parsed && parsed.unsupported.length > 0 && <section className="hd2-symbol-warning"><h3>{t("제외·근사 형상")}</h3><p>{t("묵시적으로 삭제하지 않고 결과에 기록합니다.")}</p><ul>{parsed.unsupported.map((item) => <li key={item.type}>{item.type} · {item.count}</li>)}</ul></section>}
         </aside>
       </div>
       {error && <div className="hd2-library-error">{error}</div>}
-      <footer>{purpose === "part" && <button type="button" onClick={() => onApply({ ...draft, drawing: undefined, pins: draft.pins.map((pin) => ({ ...pin, anchor: undefined })) })}><Trash2 size={14} />등록 도면 제거</button>}<span>{stepLoading ? "저장된 STEP 원본을 불러오는 중입니다." : selection ? "도면 배치 후 크기 조절 핸들로 표시 배율을 지정합니다." : "추출 영역을 선택하세요."}</span><button type="button" onClick={onClose}>취소</button><button type="button" className="is-primary" disabled={stepLoading} onClick={() => void apply()}>{purpose === "drawing" ? draft.drawing ? "도면 수정 적용" : "도면에 추가" : "심벌 적용"}</button></footer>
-    </section>
-  </div>;
+      <footer>{purpose === "part" && <button type="button" onClick={() => onApply({ ...draft, drawing: undefined, pins: draft.pins.map((pin) => ({ ...pin, anchor: undefined })) })}><Trash2 size={14} />{t("등록 도면 제거")}</button>}<span>{stepLoading ? t("저장된 STEP 원본을 불러오는 중입니다.") : selection ? t("도면 배치 후 크기 조절 핸들로 표시 배율을 지정합니다.") : t("추출 영역을 선택하세요.")}</span><button type="button" onClick={onClose}>{t("취소")}</button><button type="button" className="is-primary" disabled={stepLoading} onClick={() => void apply()}>{purpose === "drawing" ? draft.drawing ? t("도면 수정 적용") : t("도면에 추가") : t("심벌 적용")}</button></footer>
+  </Modal>;
 }
 
 export function partSymbolWheelScale(deltaY: number, deltaMode = 0) {
@@ -500,7 +504,7 @@ function existingDrawingAsParsed(draft: LibraryPartDraft2D) {
       stepAsset,
       stepRotation,
       stepRenderMode: saved.stepRenderMode ?? "shaded",
-      stepSurfaceColors: { ...(saved.stepSurfaceColors ?? {}) },
+      stepSurfaceColors: { ...saved.stepSurfaceColors },
     };
   }
   const bounds = { x: 0, y: 0, width: draft.drawing.widthMm, height: draft.drawing.heightMm };

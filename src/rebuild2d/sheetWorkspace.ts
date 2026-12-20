@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { compressToUTF16, decompressFromUTF16 } from "lz-string";
 import { isTauri } from "../platform";
@@ -75,11 +76,19 @@ export function readSheetHosts(workspaceId: string): SheetHostZone[] {
 
 export function writeSheetHost(host: SheetHostZone): void {
   const hosts = readSheetHosts(host.workspaceId).filter((item) => item.windowLabel !== host.windowLabel && Date.now() - item.updatedAt < 5_000);
-  localStorage.setItem(hostKey(host.workspaceId), JSON.stringify([...hosts, host]));
+  try {
+    localStorage.setItem(hostKey(host.workspaceId), JSON.stringify([...hosts, host]));
+  } catch {
+    // Host discovery is transient; storage quota errors must not interrupt editing.
+  }
 }
 
 export function removeSheetHost(workspaceId: string, windowLabel: string): void {
-  localStorage.setItem(hostKey(workspaceId), JSON.stringify(readSheetHosts(workspaceId).filter((host) => host.windowLabel !== windowLabel)));
+  try {
+    localStorage.setItem(hostKey(workspaceId), JSON.stringify(readSheetHosts(workspaceId).filter((host) => host.windowLabel !== windowLabel)));
+  } catch {
+    // Ignore storage cleanup failures.
+  }
 }
 
 export function readWorkspaceEnvelope<T>(workspaceId: string): WorkspaceEnvelope<T> | null {
@@ -96,9 +105,34 @@ export function readWorkspaceEnvelope<T>(workspaceId: string): WorkspaceEnvelope
   }
 }
 
-export function writeWorkspaceEnvelope<T>(workspaceId: string, envelope: WorkspaceEnvelope<T>): void {
-  const compressed = compressToUTF16(JSON.stringify(envelope));
-  localStorage.setItem(workspaceKey(workspaceId), `${compressedWorkspacePrefix}${compressed}`);
+export function writeWorkspaceEnvelope<T>(workspaceId: string, envelope: WorkspaceEnvelope<T>): boolean {
+  try {
+    const compressed = compressToUTF16(JSON.stringify(envelope));
+    const serialized = compressed ? `${compressedWorkspacePrefix}${compressed}` : JSON.stringify(envelope);
+    localStorage.setItem(workspaceKey(workspaceId), serialized);
+    return true;
+  } catch {
+    // Local storage is a best-effort mirror. The Rust recovery snapshot remains the fallback when quota is exceeded.
+    return false;
+  }
+}
+
+export function pruneStaleWorkspaceStorage(activeWorkspaceId: string): void {
+  const prefixes = ["hd2.workspace.", "hd2.sheet-hosts."];
+  try {
+    const staleKeys: string[] = [];
+    for (let index = 0; index < localStorage.length; index += 1) {
+      const key = localStorage.key(index);
+      if (!key) continue;
+      const prefix = prefixes.find((candidate) => key.startsWith(candidate));
+      if (!prefix) continue;
+      const workspaceId = key.slice(prefix.length);
+      if (workspaceId !== activeWorkspaceId) staleKeys.push(key);
+    }
+    for (const key of staleKeys) localStorage.removeItem(key);
+  } catch {
+    // Storage may be unavailable or mocked without enumeration.
+  }
 }
 
 export async function openSheetWindow(workspaceId: string, harnessId: string): Promise<void> {
@@ -110,7 +144,7 @@ export async function openSheetWindow(workspaceId: string, harnessId: string): P
   }
   const windowHandle = new WebviewWindow(`sheet-${crypto.randomUUID()}`, {
     url,
-    title: "Harness Designer · 하네스 시트",
+    title: t("Harness Designer · 하네스 시트"),
     width: 1600,
     height: 920,
     minWidth: 1024,

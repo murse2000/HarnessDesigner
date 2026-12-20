@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addSheetTab, findSheetDropHost, isOutsideHost, moveSheetTab, readWorkspaceEnvelope, writeWorkspaceEnvelope, type SheetHostZone, type WorkspaceEnvelope } from "./sheetWorkspace";
+import { addSheetTab, findSheetDropHost, isOutsideHost, moveSheetTab, pruneStaleWorkspaceStorage, readWorkspaceEnvelope, writeWorkspaceEnvelope, type SheetHostZone, type WorkspaceEnvelope } from "./sheetWorkspace";
 
 describe("하네스 시트 작업 공간", () => {
+  let values: Map<string, string>;
   beforeEach(() => {
-    const values = new Map<string, string>();
+    values = new Map<string, string>();
     Object.defineProperty(window, "localStorage", {
       configurable: true,
       value: {
+        get length() { return values.size; },
+        key: (index: number) => [...values.keys()][index] ?? null,
         getItem: (key: string) => values.get(key) ?? null,
         setItem: (key: string, value: string) => values.set(key, value),
         removeItem: (key: string) => values.delete(key),
@@ -57,5 +60,28 @@ describe("하네스 시트 작업 공간", () => {
 
     localStorage.setItem("hd2.workspace.legacy", JSON.stringify(envelope));
     expect(readWorkspaceEnvelope("legacy")).toEqual(envelope);
+  });
+
+  it("저장 공간 초과 시 예외를 던지지 않고 실패를 반환한다", () => {
+    localStorage.setItem = () => { throw new DOMException("Quota exceeded", "QuotaExceededError"); };
+    const envelope: WorkspaceEnvelope<{ drawing: string }> = {
+      revision: 1,
+      originWindowLabel: "main",
+      project: { drawing: "x" },
+      savedDocument: "x",
+      filePath: null,
+    };
+    expect(writeWorkspaceEnvelope("full", envelope)).toBe(false);
+    expect(readWorkspaceEnvelope("full")).toBeNull();
+  });
+
+  it("현재 작업 공간 외의 오래된 로컬 저장 키를 정리한다", () => {
+    values.set("hd2.workspace.active", "{}");
+    values.set("hd2.workspace.stale-1", "{}");
+    values.set("hd2.sheet-hosts.stale-2", "[]");
+    values.set("hd2.sheet-hosts.active", "[]");
+    values.set("unrelated.key", "keep");
+    pruneStaleWorkspaceStorage("active");
+    expect([...values.keys()].sort()).toEqual(["hd2.sheet-hosts.active", "hd2.workspace.active", "unrelated.key"]);
   });
 });

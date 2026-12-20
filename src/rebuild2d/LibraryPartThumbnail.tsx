@@ -2,13 +2,15 @@ import { drawingPathData, partDrawingStrokeWidth } from "./dxfSymbol";
 import type { LibraryPart2D } from "./library";
 import { preferStepShadedDrawing } from "./stepSymbol";
 import { wireColorValue } from "./wireColor";
+import { t, useLocale } from "./i18n";
 
 export function LibraryPartThumbnail({ part }: { part: LibraryPart2D }) {
+  useLocale();
   const drawing = part.drawing ? preferStepShadedDrawing(part.drawing) : undefined;
   return <span
     className={`hd2-part-thumbnail${drawing ? "" : " is-default"}`}
-    aria-label={`${part.partNumber} ${drawing ? "부품 이미지" : "기본 부품 이미지"}`}
-    title={drawing?.sourceName ?? `${part.category.toUpperCase()} 기본 이미지`}
+    aria-label={t("{partNumber} {kind}", { partNumber: part.partNumber, kind: drawing ? t("부품 이미지") : t("기본 부품 이미지") })}
+    title={drawing?.sourceName ?? t("{category} 기본 이미지", { category: part.category.toUpperCase() })}
   >
     {drawing ? <svg viewBox={`0 0 ${drawing.widthMm} ${drawing.heightMm}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
       {drawing.imageDataUrl && <image href={drawing.imageDataUrl} width={drawing.widthMm} height={drawing.heightMm} preserveAspectRatio="none" />}

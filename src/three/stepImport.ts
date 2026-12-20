@@ -1,7 +1,8 @@
 import occtImportJs from "occt-import-js";
 import occtWasmUrl from "occt-import-js/dist/occt-import-js.wasm?url";
 import type { ModelAsset, ModelMesh } from "../domain/types";
-import type { AppPreferences } from "../preferences";
+
+export type StepImportQuality = "coarse" | "standard" | "fine";
 
 interface OcctArray { array: unknown[] }
 interface OcctMesh {
@@ -42,7 +43,7 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export async function importStepAsset(bytes: Uint8Array, sourceName: string, quality: AppPreferences["stepImportQuality"] = "standard"): Promise<ModelAsset> {
+export async function importStepAsset(bytes: Uint8Array, sourceName: string, quality: StepImportQuality = "standard"): Promise<ModelAsset> {
   occtPromise ??= occtImportJs({ locateFile: () => occtWasmUrl });
   const occt = await occtPromise;
   const precision = quality === "fine" ? { linearDeflection: 0.0004, angularDeflection: 0.25 } : quality === "coarse" ? { linearDeflection: 0.004, angularDeflection: 0.8 } : { linearDeflection: 0.001, angularDeflection: 0.5 };

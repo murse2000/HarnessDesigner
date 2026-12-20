@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import DxfParser, { type IBlock, type IDxf, type IEntity, type IPoint } from "dxf-parser";
 import type { PartDrawing2D, PartDrawingPath2D, Point2D } from "./model";
 
@@ -18,12 +19,12 @@ const IDENTITY: Matrix2D = [1, 0, 0, 1, 0, 0];
 
 export function parseDxfDrawing(text: string, sourceName: string): ParsedDxf2D {
   const parsed = new DxfParser().parseSync(text);
-  if (!parsed) throw new Error("DXF 파일을 해석할 수 없습니다.");
+  if (!parsed) throw new Error(t("DXF 파일을 해석할 수 없습니다."));
 
   const paths: PartDrawingPath2D[] = [];
   const unsupported = new Map<string, number>();
   visitEntities(parsed.entities, parsed, IDENTITY, paths, unsupported, new Set(), 0);
-  if (paths.length === 0) throw new Error("표시할 수 있는 2D 형상이 DXF에 없습니다.");
+  if (paths.length === 0) throw new Error(t("표시할 수 있는 2D 형상이 DXF에 없습니다."));
 
   return {
     sourceName,
@@ -41,10 +42,10 @@ export function extractPartDrawing(
   symbolScale: number,
 ): PartDrawing2D {
   if (!Number.isFinite(symbolScale) || symbolScale <= 0) {
-    throw new Error("심벌 크기를 계산할 수 없습니다.");
+    throw new Error(t("심벌 크기를 계산할 수 없습니다."));
   }
   const normalized = normalizeRectangle(selection);
-  if (normalized.width <= 0 || normalized.height <= 0) throw new Error("추출할 도면 영역을 선택하세요.");
+  if (normalized.width <= 0 || normalized.height <= 0) throw new Error(t("추출할 도면 영역을 선택하세요."));
   const paths = parsed.paths
     .filter((path) => rectanglesIntersect(boundsOfPaths([path]), normalized))
     .map((path) => ({
@@ -54,7 +55,7 @@ export function extractPartDrawing(
         y: (point.y - normalized.y) * symbolScale,
       })),
     }));
-  if (paths.length === 0) throw new Error("선택 영역에 표시 가능한 도형이 없습니다.");
+  if (paths.length === 0) throw new Error(t("선택 영역에 표시 가능한 도형이 없습니다."));
   return {
     sourceName: parsed.sourceName,
     widthMm: normalized.width * symbolScale,
@@ -93,7 +94,7 @@ function visitEntities(
   blockStack: Set<string>,
   depth: number,
 ) {
-  if (depth > 12) throw new Error("DXF 블록 참조가 너무 깊습니다.");
+  if (depth > 12) throw new Error(t("DXF 블록 참조가 너무 깊습니다."));
   for (const baseEntity of entities) {
     const entity = baseEntity as EntityWithGeometry;
     if (entity.visible === false) continue;

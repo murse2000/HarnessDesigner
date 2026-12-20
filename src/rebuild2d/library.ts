@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ConnectorDraft, PartDrawing2D, PartSource2D, PinAnchor2D } from "./model";
 import { preferStepShadedDrawing } from "./stepSymbol";
 
@@ -96,7 +97,7 @@ export function libraryPartToConnectorDraft(part: LibraryPart2D, library: Librar
 }
 
 export function libraryPartToWireSnapshot(part: LibraryPart2D, library: LibrarySummary2D): WirePartSnapshot2D {
-  if (part.category !== "wire" || part.cores.length !== 1) throw new Error("단선 부품이 아닙니다.");
+  if (part.category !== "wire" || part.cores.length !== 1) throw new Error(t("단선 부품이 아닙니다."));
   return {
     name: part.name,
     partNumber: part.partNumber,
@@ -108,7 +109,7 @@ export function libraryPartToWireSnapshot(part: LibraryPart2D, library: LibraryS
 }
 
 export function libraryPartToCableSnapshot(part: LibraryPart2D, library: LibrarySummary2D): CablePartSnapshot2D {
-  if (part.category !== "cable" || part.cores.length < 2 || !part.outerDiameterMm) throw new Error("멀티코어 케이블 부품이 아닙니다.");
+  if (part.category !== "cable" || part.cores.length < 2 || !part.outerDiameterMm) throw new Error(t("멀티코어 케이블 부품이 아닙니다."));
   return {
     name: part.name,
     partNumber: part.partNumber,
@@ -124,7 +125,7 @@ export function createLibraryPartDraft(category: LibraryPartCategory2D = "housin
   const colors = ["BK", "WH", "RD", "GN", "BU", "YE", "OR", "BN"];
   return {
     category,
-    name: category === "housing" ? "새 커넥터 하우징" : category === "wire" ? "새 단선" : "새 멀티코어 케이블",
+    name: category === "housing" ? t("새 커넥터 하우징") : category === "wire" ? t("새 단선") : t("새 멀티코어 케이블"),
     partNumber: "",
     manufacturer: "",
     description: "",

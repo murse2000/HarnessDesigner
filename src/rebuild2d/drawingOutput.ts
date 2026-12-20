@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { DrawingSheet2D } from "./settings";
 
 export type PaperDrawing = {
@@ -110,10 +111,13 @@ export function preparePaperDrawing(source: SVGSVGElement, sheet: DrawingSheet2D
   };
 }
 
-export async function createDrawingPdfBytes(drawings: PaperDrawing | PaperDrawing[]): Promise<Uint8Array> {
+export async function createDrawingPdfBytes(
+  drawings: PaperDrawing | PaperDrawing[],
+  onProgress?: (completed: number, total: number) => void,
+): Promise<Uint8Array> {
   const { jsPDF } = await import("jspdf");
   const pages = Array.isArray(drawings) ? drawings : [drawings];
-  if (pages.length === 0) throw new Error("PDF로 출력할 하네스 도면이 없습니다.");
+  if (pages.length === 0) throw new Error(t("PDF로 출력할 하네스 도면이 없습니다."));
   const firstPage = pages[0];
   const pdf = new jsPDF({
     orientation: "landscape",
@@ -125,6 +129,8 @@ export async function createDrawingPdfBytes(drawings: PaperDrawing | PaperDrawin
   for (const [index, drawing] of pages.entries()) {
     if (index > 0) pdf.addPage([drawing.widthMm, drawing.heightMm], "landscape");
     pdf.addImage(await renderDrawingJpeg(drawing), "JPEG", 0, 0, drawing.widthMm, drawing.heightMm);
+    onProgress?.(index + 1, pages.length);
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
   }
   return new Uint8Array(pdf.output("arraybuffer"));
 }
@@ -135,14 +141,14 @@ async function renderDrawingJpeg(drawing: PaperDrawing): Promise<string> {
   canvas.width = Math.round(drawing.widthMm / 25.4 * dotsPerInch);
   canvas.height = Math.round(drawing.heightMm / 25.4 * dotsPerInch);
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("PDF 렌더링 캔버스를 만들 수 없습니다.");
+  if (!context) throw new Error(t("PDF 렌더링 캔버스를 만들 수 없습니다."));
 
   const image = new Image();
   const url = URL.createObjectURL(new Blob([drawing.markup], { type: "image/svg+xml;charset=utf-8" }));
   try {
     await new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
-      image.onerror = () => reject(new Error("2D 도면을 PDF 이미지로 변환하지 못했습니다."));
+      image.onerror = () => reject(new Error(t("2D 도면을 PDF 이미지로 변환하지 못했습니다.")));
       image.src = url;
     });
   } finally {

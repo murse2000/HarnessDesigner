@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { cableRunGeometry, connectorBounds, connectorHeight, connectorSize, CONNECTOR_HEADER_HEIGHT, CONNECTOR_INFO_HEIGHT, CONNECTOR_WIDTH, defaultRoutePoint, endpointPosition, orthogonalPath, pinPosition, PIN_ROW_HEIGHT, routedPath, routedPointAtRatio, routedRatioAtPoint, routedSlicePath, sampleRoutedPath } from "./geometry";
 import { drawingPathData, partDrawingStrokeWidth } from "./dxfSymbol";
 import type { CableHeatShrink2D, CableRunBreakout2D, ComponentPlacement2D, Connector2D, DrawingAnnotation2D, DrawingTitleBlock2D, Harness2D, PinEndpoint2D, Point2D, Project2D, ProjectDocumentIndexEntry2D } from "./model";
 import type { Settings2D } from "./settings";
 import { splitWireColor, wireColorValue } from "./wireColor";
+import { t, useLocale } from "./i18n";
+import { useCanvasViewport } from "./useCanvasViewport";
 
 export type CanvasSelection = {
   componentIds: string[];
@@ -42,11 +44,6 @@ type Props = {
   onUpdateHeatShrink: (heatShrinkId: string, changes: Partial<Pick<CableHeatShrink2D, "text" | "startRatio" | "endRatio">>) => void;
   onConnect: (from: PinEndpoint2D, to: PinEndpoint2D) => void;
   onMousePositionChange: (point: Point2D | null) => void;
-};
-
-type Viewport = {
-  zoom: number;
-  pan: Point2D;
 };
 
 type ComponentDrag = {
@@ -152,8 +149,11 @@ const moveFreeEndpointPreview = (endpoint: PinEndpoint2D, delta: Point2D): PinEn
 } : endpoint;
 
 export function Canvas2D({ harness, projectNumber, projectName, documentIndex = [], settings, selection, selectedLabel, selectedAnnotationId, selectedHeatShrinkId, onSelectionChange, onSelectComponentLabel, onSelectAnnotation, onSelectHeatShrink, onMoveSelection, onMoveConnectionRoute, onMoveCableRunRoute, onMoveCableRunBreakout, onMoveCableRunLabel, onMoveComponentLabel, onMoveComponentPinMap, onResizeComponent, onRenameConnection, onUpdateProjectMetadata, onUpdateHarnessMetadata, onUpdateIndexedSheet = () => undefined, onUpdateTitleBlock, onUpdateAnnotation, onUpdateHeatShrink, onConnect, onMousePositionChange }: Props) {
+  useLocale();
   const svgRef = useRef<SVGSVGElement>(null);
-  const [viewport, setViewport] = useState<Viewport>({ zoom: 1, pan: { x: 40, y: 40 } });
+  const { viewport, setViewport, canvasSize, toWorld, toScreen, handleWheel, zoomBy, fitDrawing } = useCanvasViewport(svgRef, harness);
+  const pointerMoveFrameRef = useRef<number | null>(null);
+  const pendingPointerMoveRef = useRef<ReactPointerEvent<SVGSVGElement> | null>(null);
   const [componentDrag, setComponentDrag] = useState<ComponentDrag | null>(null);
   const [panDrag, setPanDrag] = useState<PanDrag | null>(null);
   const [previewPositions, setPreviewPositions] = useState<Record<string, Point2D>>({});
@@ -179,7 +179,6 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
   const [heatShrinkDrag, setHeatShrinkDrag] = useState<HeatShrinkDrag | null>(null);
   const [previewHeatShrink, setPreviewHeatShrink] = useState<CableHeatShrink2D | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
-  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const snap = (value: number) => settings.gridSnap ? Math.round(value / settings.gridSize) * settings.gridSize : value;
 
   useEffect(() => {
@@ -198,23 +197,6 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, []);
-
-  useEffect(() => {
-    const canvas = svgRef.current;
-    if (!canvas) return;
-    const measure = () => {
-      const bounds = canvas.getBoundingClientRect();
-      setCanvasSize({ width: bounds.width, height: bounds.height });
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(canvas);
-    return () => observer.disconnect();
   }, []);
 
   const visibleHarness = useMemo<Harness2D>(() => {
@@ -280,20 +262,6 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
     return { ...harness, connections, drawing: { ...harness.drawing, componentPlacements: placements, connectionRoutes, cableRunRoutes, cableRunBreakouts, cableRunLabelOffsets, cableHeatShrinks } };
   }, [cableRunBreakoutDrag, componentDrag, harness, previewCableLabelOffsets, previewCableRunBreakoutPoint, previewCableRunRoutes, previewComponentScales, previewConnectionRoutes, previewHeatShrink, previewLabelOffsets, previewPinMapOffsets, previewPositions]);
 
-  const toWorld = (clientX: number, clientY: number): Point2D => {
-    const bounds = svgRef.current?.getBoundingClientRect();
-    if (!bounds) return { x: 0, y: 0 };
-    return {
-      x: (clientX - bounds.left - viewport.pan.x) / viewport.zoom,
-      y: (clientY - bounds.top - viewport.pan.y) / viewport.zoom,
-    };
-  };
-
-  const toScreen = (clientX: number, clientY: number): Point2D => {
-    const bounds = svgRef.current?.getBoundingClientRect();
-    return { x: clientX - (bounds?.left ?? 0), y: clientY - (bounds?.top ?? 0) };
-  };
-
   const handleCanvasPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.target !== event.currentTarget) return;
     if (event.button === 1 || (event.button === 0 && spacePressed)) {
@@ -312,7 +280,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
     }
   };
 
-  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+  const processPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (panDrag) {
       const pointer = toScreen(event.clientX, event.clientY);
       setViewport((current) => ({
@@ -423,7 +391,34 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
     if (marqueeDrag) setMarqueeDrag({ ...marqueeDrag, current: world });
   };
 
+  const processPointerMoveRef = useRef(processPointerMove);
+  processPointerMoveRef.current = processPointerMove;
+  const scheduleFrame = (callback: FrameRequestCallback) =>
+    typeof window.requestAnimationFrame === "function" ? window.requestAnimationFrame(callback) : window.setTimeout(() => callback(performance.now()), 16);
+  const cancelFrame = (handle: number) =>
+    typeof window.cancelAnimationFrame === "function" ? window.cancelAnimationFrame(handle) : window.clearTimeout(handle);
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (pointerMoveFrameRef.current === null) {
+      processPointerMove(event);
+      pointerMoveFrameRef.current = scheduleFrame(() => {
+        pointerMoveFrameRef.current = null;
+        const pending = pendingPointerMoveRef.current;
+        pendingPointerMoveRef.current = null;
+        if (pending) processPointerMoveRef.current(pending);
+      });
+    } else {
+      pendingPointerMoveRef.current = event;
+    }
+  };
+
   const handlePointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (pointerMoveFrameRef.current !== null) {
+      cancelFrame(pointerMoveFrameRef.current);
+      pointerMoveFrameRef.current = null;
+    }
+    const pendingMove = pendingPointerMoveRef.current;
+    pendingPointerMoveRef.current = null;
+    if (pendingMove) processPointerMoveRef.current(pendingMove);
     if (componentDrag) {
       if (event.type !== "pointercancel" && (componentDrag.delta.x !== 0 || componentDrag.delta.y !== 0)) {
         onMoveSelection(componentDrag.selection, componentDrag.delta);
@@ -520,21 +515,6 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
     setHeatShrinkDrag(null);
     setPreviewHeatShrink(null);
     setDraftConnection(null);
-  };
-
-  const handleWheel = (event: WheelEvent<SVGSVGElement>) => {
-    event.preventDefault();
-    const screen = toScreen(event.clientX, event.clientY);
-    setViewport((current) => {
-      const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1);
-      const nextZoom = clamp(current.zoom * Math.exp(-clamp(delta, -100, 100) * 0.00055), 0.25, 4);
-      const worldX = (screen.x - current.pan.x) / current.zoom;
-      const worldY = (screen.y - current.pan.y) / current.zoom;
-      return {
-        zoom: nextZoom,
-        pan: { x: screen.x - worldX * nextZoom, y: screen.y - worldY * nextZoom },
-      };
-    });
   };
 
   const beginSelectionDrag = (event: ReactPointerEvent<SVGElement>, key: keyof CanvasSelection, id: string) => {
@@ -720,26 +700,53 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
     setPreviewAnnotation(annotation);
   };
 
-  const fitDrawing = () => {
-    if (harness.components.length === 0 || !svgRef.current) {
-      setViewport({ zoom: 1, pan: { x: 40, y: 40 } });
+  const handleCanvasKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (isEditingElement(event.target)) return;
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      zoomBy(1.2);
       return;
     }
-    const positions = harness.components.map((component) => connectorBounds(component, harness.drawing.componentPlacements[component.id]));
-    const minX = Math.min(...positions.map((item) => item.x));
-    const minY = Math.min(...positions.map((item) => item.y));
-    const maxX = Math.max(...positions.map((item) => item.x + item.width));
-    const maxY = Math.max(...positions.map((item) => item.y + item.height));
-    const bounds = svgRef.current.getBoundingClientRect();
-    const zoom = clamp(Math.min((bounds.width - 100) / (maxX - minX), (bounds.height - 100) / (maxY - minY)), 0.25, 1.5);
-    setViewport({
-      zoom,
-      pan: {
-        x: (bounds.width - (maxX - minX) * zoom) / 2 - minX * zoom,
-        y: (bounds.height - (maxY - minY) * zoom) / 2 - minY * zoom,
-      },
-    });
+    if (event.key === "-") {
+      event.preventDefault();
+      zoomBy(1 / 1.2);
+      return;
+    }
+    if (event.key === "0") {
+      event.preventDefault();
+      fitDrawing();
+      return;
+    }
+    const directions: Record<string, Point2D> = {
+      ArrowLeft: { x: -1, y: 0 },
+      ArrowRight: { x: 1, y: 0 },
+      ArrowUp: { x: 0, y: -1 },
+      ArrowDown: { x: 0, y: 1 },
+    };
+    const direction = directions[event.key];
+    if (!direction) return;
+    const step = event.altKey ? 1 : settings.gridSize;
+    const delta = { x: direction.x * step, y: direction.y * step };
+    const hasSelection = selection.componentIds.length > 0 || selection.connectionIds.length > 0 || selection.cableRunIds.length > 0;
+    if (hasSelection) {
+      event.preventDefault();
+      onMoveSelection(selection, delta);
+      return;
+    }
+    if (selectedAnnotationId) {
+      const annotation = harness.drawing.annotations?.find((item) => item.id === selectedAnnotationId);
+      if (!annotation) return;
+      event.preventDefault();
+      onUpdateAnnotation(selectedAnnotationId, {
+        position: { x: annotation.position.x + delta.x, y: annotation.position.y + delta.y },
+      });
+    }
   };
+
+  useEffect(() => () => {
+    if (pointerMoveFrameRef.current !== null) cancelFrame(pointerMoveFrameRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const horizontalRulerTicks = buildRulerTicks(viewport.pan.x, viewport.zoom, settings.lengthUnit, canvasSize.width);
   const verticalRulerTicks = buildRulerTicks(viewport.pan.y, viewport.zoom, settings.lengthUnit, canvasSize.height);
@@ -747,13 +754,13 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
   return <div className={`hd2-canvas-wrap${settings.rulersVisible ? " has-rulers" : ""}`}>
     {settings.rulersVisible && <>
       <div className="hd2-ruler-corner">{settings.lengthUnit}</div>
-      <svg className="hd2-ruler hd2-ruler--horizontal" aria-label="가로 눈금자">
+      <svg className="hd2-ruler hd2-ruler--horizontal" aria-label={t("가로 눈금자")}>
         {horizontalRulerTicks.map((tick) => <g key={tick.world} transform={`translate(${tick.screen} 0)`}>
           <line x1="0" y1="12" x2="0" y2="22" />
           <text x="3" y="9">{tick.label}</text>
         </g>)}
       </svg>
-      <svg className="hd2-ruler hd2-ruler--vertical" aria-label="세로 눈금자">
+      <svg className="hd2-ruler hd2-ruler--vertical" aria-label={t("세로 눈금자")}>
         {verticalRulerTicks.map((tick) => <g key={tick.world} transform={`translate(0 ${tick.screen})`}>
           <line x1="20" y1="0" x2="30" y2="0" />
           <text x="2" y="-3">{tick.label}</text>
@@ -761,14 +768,24 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
       </svg>
     </>}
     <div className="hd2-canvas-tools">
-      <button type="button" onClick={() => setViewport((current) => ({ ...current, zoom: clamp(current.zoom * 1.2, .25, 4) }))}>+</button>
-      <button type="button" onClick={() => setViewport((current) => ({ ...current, zoom: clamp(current.zoom / 1.2, .25, 4) }))}>−</button>
-      <button type="button" onClick={fitDrawing}>전체</button>
+      <button type="button" onClick={() => zoomBy(1.2)}>+</button>
+      <button type="button" onClick={() => zoomBy(1 / 1.2)}>−</button>
+      <button type="button" onClick={fitDrawing}>{t("전체")}</button>
       <span>{Math.round(viewport.zoom * 100)}%</span>
     </div>
     <svg
       ref={svgRef}
       className={`hd2-canvas${spacePressed || panDrag ? " is-panning" : ""}${marqueeDrag ? " is-selecting" : ""}`}
+      tabIndex={0}
+      onKeyDown={handleCanvasKeyDown}
+      onPointerDownCapture={(event) => {
+        if (pointerMoveFrameRef.current !== null) {
+          cancelFrame(pointerMoveFrameRef.current);
+          pointerMoveFrameRef.current = null;
+        }
+        pendingPointerMoveRef.current = null;
+        if (!isEditingElement(event.target)) svgRef.current?.focus({ preventScroll: true });
+      }}
       onPointerDown={handleCanvasPointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -777,7 +794,8 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
         if (!componentDrag && !panDrag && !routeDrag && !cableRunBreakoutDrag && !marqueeDrag && !annotationDrag) onMousePositionChange(null);
       }}
       onWheel={handleWheel}
-      aria-label="하네스 2D 도면"
+      aria-label={t("하네스 2D 도면")}
+      aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown + - 0"
     >
       <defs>
         <pattern id="hd2-grid-small" width={settings.gridSize} height={settings.gridSize} patternUnits="userSpaceOnUse">
@@ -810,7 +828,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
           onUpdateIndexedSheet={onUpdateIndexedSheet}
           onUpdateTitleBlock={onUpdateTitleBlock}
         />}
-        {(harness.sheetType ?? "harness") === "harness" && settings.drawingTemplateVisible && <DrawingTemplate
+        {(harness.sheetType ?? "harness") === "harness" && settings.drawingTemplateVisible && <MemoDrawingTemplate
           sheet={settings.drawingSheet}
           projectNumber={projectNumber}
           projectName={projectName}
@@ -822,7 +840,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
         {marqueeDrag && <rect
           className="hd2-marquee"
           {...normalizedRectangle(marqueeDrag.start, marqueeDrag.current)}
-          aria-label="박스 선택 영역"
+          aria-label={t("박스 선택 영역")}
         />}
         <g className="hd2-wires">
           {visibleHarness.cableRuns.map((cableRun) => {
@@ -851,7 +869,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                   <StrippedConductor endpoint={connection.to} adjacent={geometry.toJunction} />
                 </g>;
               })}
-              <path className="hd2-cable-hit" d={jacketPath} aria-label={`${cableRun.reference} 외피`} onPointerDown={(event) => {
+              <path className="hd2-cable-hit" d={jacketPath} aria-label={t("{reference} 외피", { reference: cableRun.reference })} onPointerDown={(event) => {
                 beginSelectionDrag(event, "cableRunIds", cableRun.id);
               }} />
               <path className={`hd2-cable-jacket${selected ? " is-selected" : ""}`} d={jacketPath} style={{ strokeWidth: jacketWidth }} />
@@ -867,7 +885,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                   ? routedSlicePath([...routePoints].reverse(), 1 - heatShrink.endRatio, 1 - heatShrink.startRatio)
                   : tubePath;
                 return <g key={heatShrink.id} className={`hd2-heat-shrink${heatShrinkSelected ? " is-selected" : ""}`}>
-                  <path className="hd2-heat-shrink-hit" d={tubePath} aria-label={`${heatShrink.reference} 수축튜브`} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "move")} />
+                  <path className="hd2-heat-shrink-hit" d={tubePath} aria-label={t("{reference} 수축튜브", { reference: heatShrink.reference })} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "move")} />
                   <path className="hd2-heat-shrink-body" d={tubePath} style={{ stroke: heatShrink.color, strokeWidth: jacketWidth + 7 }} />
                   <path className="hd2-heat-shrink-highlight" d={tubePath} style={{ strokeWidth: Math.max(2, jacketWidth * 0.22) }} />
                   <HeatShrinkPathText
@@ -878,15 +896,15 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                     onCommit={(text) => onUpdateHeatShrink(heatShrink.id, { text })}
                   />
                   {heatShrinkSelected && <>
-                    <circle className="hd2-heat-shrink-handle" cx={start.x} cy={start.y} r="7" aria-label={`${heatShrink.reference} 시작 핸들`} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "start")} />
-                    <circle className="hd2-heat-shrink-handle" cx={end.x} cy={end.y} r="7" aria-label={`${heatShrink.reference} 끝 핸들`} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "end")} />
+                    <circle className="hd2-heat-shrink-handle" cx={start.x} cy={start.y} r="7" aria-label={t("{reference} 시작 핸들", { reference: heatShrink.reference })} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "start")} />
+                    <circle className="hd2-heat-shrink-handle" cx={end.x} cy={end.y} r="7" aria-label={t("{reference} 끝 핸들", { reference: heatShrink.reference })} onPointerDown={(event) => beginHeatShrinkDrag(event, heatShrink, "end")} />
                   </>}
                 </g>;
               })}
               <g
                 className={`hd2-cable-label${selected ? " is-selected" : ""}`}
                 transform={`translate(${handlePoint.x + labelOffset.x} ${handlePoint.y + labelOffset.y})`}
-                aria-label={`${cableRun.reference} 케이블 라벨`}
+                aria-label={t("{reference} 케이블 라벨", { reference: cableRun.reference })}
                 onPointerDown={(event) => beginCableLabelDrag(event, cableRun.id, labelOffset)}
               >
                 <text>{cableRun.reference} · {cableRun.partNumber} · {cableRun.lengthMm} mm</text>
@@ -896,7 +914,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 cx={handlePoint.x}
                 cy={handlePoint.y}
                 r="8"
-                aria-label={`${cableRun.reference} 외피 경로 핸들`}
+                aria-label={t("{reference} 외피 경로 핸들", { reference: cableRun.reference })}
                 onPointerDown={(event) => beginRouteDrag(event, "cableRun", cableRun.id, handlePoint)}
               />}
             </g>;
@@ -913,7 +931,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
             const path = routedPath(from, to, routePoint);
             const color = splitWireColor(connection.color);
             return <g key={connection.id}>
-              <path className="hd2-wire-hit" d={path} aria-label={`${connection.reference} 전선`} onPointerDown={(event) => {
+              <path className="hd2-wire-hit" d={path} aria-label={t("{reference} 전선", { reference: connection.reference })} onPointerDown={(event) => {
                 beginSelectionDrag(event, "connectionIds", connection.id);
               }} />
               <path className={`hd2-wire${selected ? " is-selected" : ""}`} d={path} style={{ stroke: wireColorValue(color.primary) }} />
@@ -926,7 +944,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 cx={handlePoint.x}
                 cy={handlePoint.y}
                 r="8"
-                aria-label={`${connection.reference} 전선 경로 핸들`}
+                aria-label={t("{reference} 전선 경로 핸들", { reference: connection.reference })}
                 onPointerDown={(event) => beginRouteDrag(event, "connection", connection.id, handlePoint)}
               />}
             </g>;
@@ -973,7 +991,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 )).length;
                 return <g key={pin.id}>
                   <circle className={`hd2-pin-port hd2-symbol-pin-port${usage > 0 ? " is-used" : ""}`} cx={pinPoint.x} cy={pinPoint.y} r="3.5" />
-                  <circle className="hd2-pin-hit" cx={pinPoint.x} cy={pinPoint.y} r="10" aria-label={`${connector.reference} 핀 ${pin.number}`} onPointerDown={(event) => beginConnection(event, { componentId: connector.id, pinId: pin.id })} onPointerUp={(event) => finishConnection(event, { componentId: connector.id, pinId: pin.id })} />
+                  <circle className="hd2-pin-hit" cx={pinPoint.x} cy={pinPoint.y} r="10" aria-label={t("{reference} 핀 {pin}", { reference: connector.reference, pin: pin.number })} onPointerDown={(event) => beginConnection(event, { componentId: connector.id, pinId: pin.id })} onPointerUp={(event) => finishConnection(event, { componentId: connector.id, pinId: pin.id })} />
                   <text className="hd2-symbol-pin-number" x={pinPoint.x + (placement.pinSide === "left" ? -7 : 7)} y={pinPoint.y - 5} textAnchor={placement.pinSide === "left" ? "end" : "start"}>{pin.number}</text>
                 </g>;
               })}
@@ -1001,7 +1019,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                   cx={pinX}
                   cy={y + PIN_ROW_HEIGHT / 2}
                   r="13"
-                  aria-label={`${connector.reference} 핀 ${pin.number}`}
+                  aria-label={t("{reference} 핀 {pin}", { reference: connector.reference, pin: pin.number })}
                   onPointerDown={(event) => beginConnection(event, { componentId: connector.id, pinId: pin.id })}
                   onPointerUp={(event) => finishConnection(event, { componentId: connector.id, pinId: pin.id })}
                 />
@@ -1014,7 +1032,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
               <g
                 className="hd2-component-scale-control"
                 transform={`translate(${bounds.x - placement.position.x + bounds.width} ${bounds.y - placement.position.y + bounds.height})`}
-                aria-label={`${connector.reference} 크기 조절`}
+                aria-label={t("{reference} 크기 조절", { reference: connector.reference })}
                 onPointerDown={(event) => beginComponentScaleDrag(event, connector, placement)}
               >
                 <rect className="hd2-component-scale-hit" x="-14" y="-14" width="28" height="28" />
@@ -1023,7 +1041,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
             </>}
             <g
               className={`hd2-connector-label${selectedLabel?.componentId === connector.id && selectedLabel.label === "referenceLabel" ? " is-selected" : ""}`}
-              aria-label={`${connector.reference} 참조 라벨`}
+              aria-label={t("{reference} 참조 라벨", { reference: connector.reference })}
               transform={`translate(${referenceOffset.x} ${referenceOffset.y}) rotate(${placement.referenceLabel?.rotation ?? 0})`}
               onPointerDown={(event) => beginLabelDrag(event, connector.id, "referenceLabel", referenceOffset)}
             >
@@ -1031,7 +1049,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
             </g>
             <g
               className={`hd2-connector-label${selectedLabel?.componentId === connector.id && selectedLabel.label === "nameLabel" ? " is-selected" : ""}`}
-              aria-label={`${connector.reference} 이름 라벨`}
+              aria-label={t("{reference} 이름 라벨", { reference: connector.reference })}
               transform={`translate(${nameOffset.x} ${nameOffset.y}) rotate(${placement.nameLabel?.rotation ?? 0})`}
               onPointerDown={(event) => beginLabelDrag(event, connector.id, "nameLabel", nameOffset)}
             >
@@ -1040,7 +1058,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
             {pinMapRows.length > 0 && <g
               className={`hd2-connector-pin-map${selectedPinMapComponentId === connector.id ? " is-selected" : ""}`}
               transform={`translate(${pinMapOffset.x} ${pinMapOffset.y})`}
-              aria-label={`${connector.reference} 커넥터 핀맵`}
+              aria-label={t("{reference} 커넥터 핀맵", { reference: connector.reference })}
               onPointerDown={(event) => beginPinMapDrag(event, connector.id, pinMapOffset)}
             >
               <rect width="190" height={20 + pinMapRows.length * 16} rx="3" />
@@ -1052,7 +1070,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 <foreignObject x="82" y="0" width="86" height="16">
                   <PinMapWireName
                     value={row.reference}
-                    ariaLabel={`${connector.reference} 핀 ${row.pinNumber} 선 이름`}
+                    ariaLabel={t("{reference} 핀 {pin} 선 이름", { reference: connector.reference, pin: row.pinNumber })}
                     onCommit={(reference) => onRenameConnection(row.connectionId, reference)}
                   />
                 </foreignObject>
@@ -1071,7 +1089,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 cx={geometry.fromJunction.x}
                 cy={geometry.fromJunction.y}
                 r="7"
-                aria-label={`${cableRun.reference} 시작 탈피 길이 핸들`}
+                aria-label={t("{reference} 시작 탈피 길이 핸들", { reference: cableRun.reference })}
                 onPointerDown={(event) => beginCableRunBreakoutDrag(event, cableRun.id, "from", geometry.fromJunction)}
               />
               <circle
@@ -1079,7 +1097,7 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
                 cx={geometry.toJunction.x}
                 cy={geometry.toJunction.y}
                 r="7"
-                aria-label={`${cableRun.reference} 끝 탈피 길이 핸들`}
+                aria-label={t("{reference} 끝 탈피 길이 핸들", { reference: cableRun.reference })}
                 onPointerDown={(event) => beginCableRunBreakoutDrag(event, cableRun.id, "to", geometry.toJunction)}
               />
             </g>;
@@ -1100,8 +1118,8 @@ export function Canvas2D({ harness, projectNumber, projectName, documentIndex = 
       </g>
     </svg>
     {(harness.sheetType ?? "harness") === "harness" && harness.components.length === 0 && (harness.drawing.annotations?.length ?? 0) === 0 && <div className="hd2-empty-canvas">
-      <strong>빈 2D 도면</strong>
-      <span>상단의 부품 추가 버튼으로 시작하세요.</span>
+      <strong>{t("빈 2D 도면")}</strong>
+      <span>{t("상단의 부품 추가 버튼으로 시작하세요.")}</span>
     </div>}
   </div>;
 }
@@ -1133,14 +1151,14 @@ function HeatShrinkPathText({ heatShrink, path, center, onSelect, onCommit }: {
       className="hd2-heat-shrink-label"
       dy="0.34em"
       style={{ fill: heatShrink.textColor || "#ffffff" }}
-      aria-label={`${heatShrink.reference} 텍스트`}
+      aria-label={t("{reference} 텍스트", { reference: heatShrink.reference })}
       onPointerDown={(event) => { event.stopPropagation(); onSelect(); }}
       onDoubleClick={(event) => { event.stopPropagation(); onSelect(); setEditing(true); }}
     ><textPath href={`#${pathId}`} startOffset="50%" textAnchor="middle">{heatShrink.text || heatShrink.reference}</textPath></text>}
     {editing && <foreignObject x={center.x - 65} y={center.y - 12} width="130" height="24" className="hd2-heat-shrink-input-wrap">
       <input
         className="hd2-heat-shrink-input"
-        aria-label={`${heatShrink.reference} 텍스트 편집`}
+        aria-label={t("{reference} 텍스트 편집", { reference: heatShrink.reference })}
         value={draft}
         autoFocus
         onPointerDown={(event) => event.stopPropagation()}
@@ -1185,7 +1203,7 @@ function DrawingAnnotation({ annotation, selected, onMove, onResize, onRotate }:
   return <g
     className={`hd2-annotation hd2-annotation--${annotation.kind}${selected ? " is-selected" : ""}`}
     transform={rotation === 0 ? `translate(${x} ${y})` : `translate(${x} ${y}) rotate(${rotation} ${center.x} ${center.y})`}
-    aria-label={`${label} 주석`}
+    aria-label={t("{label} 주석", { label })}
     onPointerDown={onMove}
   >
     <rect className="hd2-annotation-hit" width={annotation.width} height={annotation.height} />
@@ -1218,7 +1236,7 @@ function DrawingAnnotation({ annotation, selected, onMove, onResize, onRotate }:
         y={annotation.height - 5}
         width="10"
         height="10"
-        aria-label={`${label} 크기 조정`}
+        aria-label={t("{label} 크기 조정", { label })}
         onPointerDown={(event) => onResize(event)}
       />
       {annotation.kind === "step" && <g className="hd2-annotation-rotation-guide">
@@ -1229,7 +1247,7 @@ function DrawingAnnotation({ annotation, selected, onMove, onResize, onRotate }:
           cx={center.x}
           cy={center.y - rotationRadius}
           r="7"
-          aria-label={`${label} 회전`}
+          aria-label={t("{label} 회전", { label })}
           onPointerDown={(event) => onRotate(event)}
         />
       </g>}
@@ -1261,7 +1279,7 @@ function connectorPinMapRows(harness: Harness2D, componentId: string) {
     if (otherEndpoint.freeEnd) return [{
       connectionId: connection.id,
       pinNumber: pin.number,
-      target: `탈피 ${otherEndpoint.freeEnd.stripLengthMm} mm`,
+      target: t("탈피 {length} mm", { length: otherEndpoint.freeEnd.stripLengthMm }),
       reference: connection.reference,
       color: connection.color,
     }];
@@ -1336,25 +1354,25 @@ function CoverSheet({ sheet, projectNumber, projectName, harness, onUpdateProjec
   const blockX = (dimensions.width - blockWidth) / 2;
   const blockY = dimensions.height * 0.7;
   const titleBlock = harness.drawing.titleBlock;
-  return <g className="hd2-front-sheet hd2-cover-sheet" aria-label="프로젝트 표지">
+  return <g className="hd2-front-sheet hd2-cover-sheet" aria-label={t("프로젝트 표지")}>
     <rect className="hd2-front-sheet-page" width={dimensions.width} height={dimensions.height} />
     <rect className="hd2-front-sheet-frame" x="10" y="10" width={dimensions.width - 20} height={dimensions.height - 20} />
     <text className="hd2-cover-kicker" x={centerX} y={dimensions.height * 0.25} textAnchor="middle">HARNESS DESIGN DOCUMENT</text>
-    <DirectEditText className="hd2-cover-title" x={centerX} y={dimensions.height * 0.37} width={blockWidth} fontSize={Math.max(20, dimensions.width * 0.045)} value={titleBlock?.drawingTitle ?? "HARNESS DOCUMENT PACKAGE"} ariaLabel="표지 문서 제목" onCommit={(drawingTitle) => onUpdateTitleBlock({ drawingTitle })} centered />
-    <DirectEditText className="hd2-cover-project-name" x={centerX} y={dimensions.height * 0.48} width={blockWidth} fontSize={Math.max(15, dimensions.width * 0.032)} value={projectName} ariaLabel="표지 프로젝트 이름" onCommit={(name) => onUpdateProjectMetadata({ name })} centered />
-    <DirectEditText className="hd2-cover-project-number" x={centerX} y={dimensions.height * 0.56} width={blockWidth} fontSize={Math.max(10, dimensions.width * 0.02)} value={projectNumber} ariaLabel="표지 프로젝트 번호" onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} centered />
+    <DirectEditText className="hd2-cover-title" x={centerX} y={dimensions.height * 0.37} width={blockWidth} fontSize={Math.max(20, dimensions.width * 0.045)} value={titleBlock?.drawingTitle ?? "HARNESS DOCUMENT PACKAGE"} ariaLabel={t("표지 문서 제목")} onCommit={(drawingTitle) => onUpdateTitleBlock({ drawingTitle })} centered />
+    <DirectEditText className="hd2-cover-project-name" x={centerX} y={dimensions.height * 0.48} width={blockWidth} fontSize={Math.max(15, dimensions.width * 0.032)} value={projectName} ariaLabel={t("표지 프로젝트 이름")} onCommit={(name) => onUpdateProjectMetadata({ name })} centered />
+    <DirectEditText className="hd2-cover-project-number" x={centerX} y={dimensions.height * 0.56} width={blockWidth} fontSize={Math.max(10, dimensions.width * 0.02)} value={projectNumber} ariaLabel={t("표지 프로젝트 번호")} onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} centered />
     <g className="hd2-cover-meta" transform={`translate(${blockX} ${blockY})`}>
       <rect width={blockWidth} height="72" />
       <line x1="0" y1="24" x2={blockWidth} y2="24" /><line x1="0" y1="48" x2={blockWidth} y2="48" />
       <line x1={blockWidth / 2} y1="0" x2={blockWidth / 2} y2="72" />
-      <CoverField label="DOCUMENT NO." x={0} y={0} width={blockWidth / 2} value={harness.partNumber} ariaLabel="표지 문서 번호" onCommit={(partNumber) => onUpdateHarnessMetadata({ partNumber })} />
-      <CoverField label="REVISION" x={blockWidth / 2} y={0} width={blockWidth / 2} value={harness.revision} ariaLabel="표지 리비전" onCommit={(revision) => onUpdateHarnessMetadata({ revision })} />
-      <CoverField label="DATE" x={0} y={24} width={blockWidth / 2} value={titleBlock?.createdDate ?? ""} ariaLabel="표지 생성일" onCommit={(createdDate) => onUpdateTitleBlock({ createdDate })} />
-      <CoverField label="DRAWN" x={blockWidth / 2} y={24} width={blockWidth / 2} value={titleBlock?.createdBy ?? ""} ariaLabel="표지 작성자" onCommit={(createdBy) => onUpdateTitleBlock({ createdBy })} />
-      <CoverField label="CHECKED" x={0} y={48} width={blockWidth / 2} value={titleBlock?.reviewedBy ?? ""} ariaLabel="표지 검토자" onCommit={(reviewedBy) => onUpdateTitleBlock({ reviewedBy })} />
-      <CoverField label="APPROVED" x={blockWidth / 2} y={48} width={blockWidth / 2} value={titleBlock?.approvedBy ?? ""} ariaLabel="표지 승인자" onCommit={(approvedBy) => onUpdateTitleBlock({ approvedBy })} />
+      <CoverField label="DOCUMENT NO." x={0} y={0} width={blockWidth / 2} value={harness.partNumber} ariaLabel={t("표지 문서 번호")} onCommit={(partNumber) => onUpdateHarnessMetadata({ partNumber })} />
+      <CoverField label="REVISION" x={blockWidth / 2} y={0} width={blockWidth / 2} value={harness.revision} ariaLabel={t("표지 리비전")} onCommit={(revision) => onUpdateHarnessMetadata({ revision })} />
+      <CoverField label="DATE" x={0} y={24} width={blockWidth / 2} value={titleBlock?.createdDate ?? ""} ariaLabel={t("표지 생성일")} onCommit={(createdDate) => onUpdateTitleBlock({ createdDate })} />
+      <CoverField label="DRAWN" x={blockWidth / 2} y={24} width={blockWidth / 2} value={titleBlock?.createdBy ?? ""} ariaLabel={t("표지 작성자")} onCommit={(createdBy) => onUpdateTitleBlock({ createdBy })} />
+      <CoverField label="CHECKED" x={0} y={48} width={blockWidth / 2} value={titleBlock?.reviewedBy ?? ""} ariaLabel={t("표지 검토자")} onCommit={(reviewedBy) => onUpdateTitleBlock({ reviewedBy })} />
+      <CoverField label="APPROVED" x={blockWidth / 2} y={48} width={blockWidth / 2} value={titleBlock?.approvedBy ?? ""} ariaLabel={t("표지 승인자")} onCommit={(approvedBy) => onUpdateTitleBlock({ approvedBy })} />
     </g>
-    <text className="hd2-front-sheet-hint" x={centerX} y={dimensions.height - 18} textAnchor="middle">수정할 항목을 더블클릭하세요</text>
+    <text className="hd2-front-sheet-hint" x={centerX} y={dimensions.height - 18} textAnchor="middle">{t("수정할 항목을 더블클릭하세요")}</text>
   </g>;
 }
 
@@ -1382,13 +1400,13 @@ function TableOfContentsSheet({ sheet, projectNumber, projectName, harness, entr
   const headerY = 70;
   const rowHeight = Math.max(10, Math.min(16, (dimensions.height - headerY - 35) / Math.max(entries.length, 1)));
   const columns = [0, 0.09, 0.31, 0.51, 0.9, 1].map((ratio) => left + width * ratio);
-  return <g className="hd2-front-sheet hd2-toc-sheet" aria-label="프로젝트 목차">
+  return <g className="hd2-front-sheet hd2-toc-sheet" aria-label={t("프로젝트 목차")}>
     <rect className="hd2-front-sheet-page" width={dimensions.width} height={dimensions.height} />
     <rect className="hd2-front-sheet-frame" x="10" y="10" width={dimensions.width - 20} height={dimensions.height - 20} />
-    <DirectEditText className="hd2-toc-title" x={left} y={35} width={width * 0.55} fontSize={22} value={harness.drawing.titleBlock?.drawingTitle ?? "DRAWING INDEX"} ariaLabel="목차 제목" onCommit={(drawingTitle) => onUpdateTitleBlock({ drawingTitle })} />
-    <DirectEditText className="hd2-toc-project" x={left} y={53} width={width * 0.55} fontSize={11} value={projectName} ariaLabel="목차 프로젝트 이름" onCommit={(name) => onUpdateProjectMetadata({ name })} />
-    <DirectEditText className="hd2-toc-project-number" x={left + width * 0.62} y={35} width={width * 0.38} fontSize={11} value={projectNumber} ariaLabel="목차 프로젝트 번호" onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} />
-    <DirectEditText className="hd2-toc-revision" x={left + width * 0.62} y={53} width={width * 0.38} fontSize={9} value={harness.revision} ariaLabel="목차 리비전" onCommit={(revision) => onUpdateHarnessMetadata({ revision })} />
+    <DirectEditText className="hd2-toc-title" x={left} y={35} width={width * 0.55} fontSize={22} value={harness.drawing.titleBlock?.drawingTitle ?? "DRAWING INDEX"} ariaLabel={t("목차 제목")} onCommit={(drawingTitle) => onUpdateTitleBlock({ drawingTitle })} />
+    <DirectEditText className="hd2-toc-project" x={left} y={53} width={width * 0.55} fontSize={11} value={projectName} ariaLabel={t("목차 프로젝트 이름")} onCommit={(name) => onUpdateProjectMetadata({ name })} />
+    <DirectEditText className="hd2-toc-project-number" x={left + width * 0.62} y={35} width={width * 0.38} fontSize={11} value={projectNumber} ariaLabel={t("목차 프로젝트 번호")} onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} />
+    <DirectEditText className="hd2-toc-revision" x={left + width * 0.62} y={53} width={width * 0.38} fontSize={9} value={harness.revision} ariaLabel={t("목차 리비전")} onCommit={(revision) => onUpdateHarnessMetadata({ revision })} />
     <g className="hd2-toc-table">
       <rect x={left} y={headerY} width={width} height={rowHeight * (entries.length + 1)} />
       {columns.slice(1, -1).map((x) => <line key={x} x1={x} y1={headerY} x2={x} y2={headerY + rowHeight * (entries.length + 1)} />)}
@@ -1403,13 +1421,13 @@ function TableOfContentsSheet({ sheet, projectNumber, projectName, harness, entr
         return <g key={entry.sheetId}>
           <text x={(columns[0] + columns[1]) / 2} y={y + rowHeight * 0.68} textAnchor="middle">{entry.pageNumber}</text>
           <text x={columns[1] + 5} y={y + rowHeight * 0.68}>{entry.folderPath || "—"}</text>
-          <DirectEditText x={columns[2] + 3} y={y + rowHeight * 0.68} width={columns[3] - columns[2] - 6} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.partNumber} ariaLabel={`${entry.pageNumber}페이지 문서 번호`} onCommit={(partNumber) => onUpdateIndexedSheet(entry.sheetId, { partNumber })} />
-          <DirectEditText x={columns[3] + 3} y={y + rowHeight * 0.68} width={columns[4] - columns[3] - 6} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.name} ariaLabel={`${entry.pageNumber}페이지 제목`} onCommit={(name) => onUpdateIndexedSheet(entry.sheetId, { name })} />
-          <DirectEditText x={columns[4]} y={y + rowHeight * 0.68} width={columns[5] - columns[4]} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.revision} ariaLabel={`${entry.pageNumber}페이지 리비전`} onCommit={(revision) => onUpdateIndexedSheet(entry.sheetId, { revision })} centered />
+          <DirectEditText x={columns[2] + 3} y={y + rowHeight * 0.68} width={columns[3] - columns[2] - 6} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.partNumber} ariaLabel={t("{page}페이지 문서 번호", { page: entry.pageNumber })} onCommit={(partNumber) => onUpdateIndexedSheet(entry.sheetId, { partNumber })} />
+          <DirectEditText x={columns[3] + 3} y={y + rowHeight * 0.68} width={columns[4] - columns[3] - 6} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.name} ariaLabel={t("{page}페이지 제목", { page: entry.pageNumber })} onCommit={(name) => onUpdateIndexedSheet(entry.sheetId, { name })} />
+          <DirectEditText x={columns[4]} y={y + rowHeight * 0.68} width={columns[5] - columns[4]} fontSize={Math.min(9, rowHeight * 0.65)} value={entry.revision} ariaLabel={t("{page}페이지 리비전", { page: entry.pageNumber })} onCommit={(revision) => onUpdateIndexedSheet(entry.sheetId, { revision })} centered />
         </g>;
       })}
     </g>
-    <text className="hd2-front-sheet-hint" x={dimensions.width / 2} y={dimensions.height - 18} textAnchor="middle">목차는 현재 계층 순서에서 자동 생성됩니다 · 수정할 셀을 더블클릭하세요</text>
+    <text className="hd2-front-sheet-hint" x={dimensions.width / 2} y={dimensions.height - 18} textAnchor="middle">{t("목차는 현재 계층 순서에서 자동 생성됩니다 · 수정할 셀을 더블클릭하세요")}</text>
   </g>;
 }
 
@@ -1455,7 +1473,7 @@ function DrawingTemplate({ sheet, projectNumber, projectName, harness, onUpdateP
     label: String(index + 1),
     y: inset + (dimensions.height - inset * 2) * (index + 0.5) / 6,
   }));
-  return <g className="hd2-drawing-template" aria-label="도면 템플릿">
+  return <g className="hd2-drawing-template" aria-label={t("도면 템플릿")}>
     <rect x="0" y="0" width={dimensions.width} height={dimensions.height} />
     <rect x={inset} y={inset} width={dimensions.width - inset * 2} height={dimensions.height - inset * 2} />
     {columns.map((column) => <text key={column.label} x={column.x} y="7" textAnchor="middle">{column.label}</text>)}
@@ -1468,21 +1486,21 @@ function DrawingTemplate({ sheet, projectNumber, projectName, harness, onUpdateP
       <line x1={titleWidth * 0.72} y1="20" x2={titleWidth * 0.72} y2="58" />
       {[1, 2, 3].map((index) => <line key={index} x1={titleWidth * index / 4} y1="58" x2={titleWidth * index / 4} y2={titleHeight} />)}
       <text className="hd2-title-caption" x="5" y="7">PROJECT</text>
-      <InlineTitleInput x={4} y={15} width={titleWidth * 0.25 - 6} value={projectNumber} ariaLabel="도면 프로젝트 번호" onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} />
-      <InlineTitleInput x={titleWidth * 0.25} y={15} width={titleWidth * 0.47 - 4} value={projectName} ariaLabel="도면 프로젝트 이름" onCommit={(value) => onUpdateProjectMetadata({ name: value })} />
+      <InlineTitleInput x={4} y={15} width={titleWidth * 0.25 - 6} value={projectNumber} ariaLabel={t("도면 프로젝트 번호")} onCommit={(value) => onUpdateProjectMetadata({ projectNumber: value })} />
+      <InlineTitleInput x={titleWidth * 0.25} y={15} width={titleWidth * 0.47 - 4} value={projectName} ariaLabel={t("도면 프로젝트 이름")} onCommit={(value) => onUpdateProjectMetadata({ name: value })} />
       <text className="hd2-title-caption" x="5" y="27">HARNESS</text>
-      <InlineTitleInput x={4} y={35} width={titleWidth * 0.25 - 6} value={harness.partNumber} ariaLabel="도면 하네스 파트번호" onCommit={(value) => onUpdateHarnessMetadata({ partNumber: value })} />
-      <InlineTitleInput x={titleWidth * 0.25} y={35} width={titleWidth * 0.47 - 4} value={harness.name} ariaLabel="도면 하네스 이름" onCommit={(value) => onUpdateHarnessMetadata({ name: value })} />
+      <InlineTitleInput x={4} y={35} width={titleWidth * 0.25 - 6} value={harness.partNumber} ariaLabel={t("도면 하네스 파트번호")} onCommit={(value) => onUpdateHarnessMetadata({ partNumber: value })} />
+      <InlineTitleInput x={titleWidth * 0.25} y={35} width={titleWidth * 0.47 - 4} value={harness.name} ariaLabel={t("도면 하네스 이름")} onCommit={(value) => onUpdateHarnessMetadata({ name: value })} />
       <text className="hd2-title-caption" x={titleWidth * 0.72 + 5} y="27">REVISION</text>
-      <InlineTitleInput x={titleWidth * 0.72 + 4} y={35} width={titleWidth * 0.28 - 8} value={harness.revision} ariaLabel="도면 리비전" onCommit={(value) => onUpdateHarnessMetadata({ revision: value })} />
+      <InlineTitleInput x={titleWidth * 0.72 + 4} y={35} width={titleWidth * 0.28 - 8} value={harness.revision} ariaLabel={t("도면 리비전")} onCommit={(value) => onUpdateHarnessMetadata({ revision: value })} />
       <text className="hd2-title-caption" x="5" y="47">DRAWING TITLE</text>
-      <InlineTitleInput x={4} y={55} width={titleWidth * 0.72 - 8} value={harness.drawing.titleBlock?.drawingTitle ?? "HARNESS ASSEMBLY DRAWING"} ariaLabel="도면 제목" onCommit={(value) => onUpdateTitleBlock({ drawingTitle: value })} />
+      <InlineTitleInput x={4} y={55} width={titleWidth * 0.72 - 8} value={harness.drawing.titleBlock?.drawingTitle ?? "HARNESS ASSEMBLY DRAWING"} ariaLabel={t("도면 제목")} onCommit={(value) => onUpdateTitleBlock({ drawingTitle: value })} />
       <text className="hd2-title-caption" x={titleWidth * 0.72 + 5} y="47">SHEET / UNIT</text>
       <text x={titleWidth * 0.72 + 5} y="55">{sheet} · mm</text>
-      <TitleBlockField x={0} width={titleWidth / 4} label="DATE" value={harness.drawing.titleBlock?.createdDate ?? ""} ariaLabel="도면 생성일" onCommit={(value) => onUpdateTitleBlock({ createdDate: value })} />
-      <TitleBlockField x={titleWidth / 4} width={titleWidth / 4} label="DRAWN" value={harness.drawing.titleBlock?.createdBy ?? ""} ariaLabel="도면 작성자" onCommit={(value) => onUpdateTitleBlock({ createdBy: value })} />
-      <TitleBlockField x={titleWidth / 2} width={titleWidth / 4} label="CHECKED" value={harness.drawing.titleBlock?.reviewedBy ?? ""} ariaLabel="도면 검토자" onCommit={(value) => onUpdateTitleBlock({ reviewedBy: value })} />
-      <TitleBlockField x={titleWidth * 3 / 4} width={titleWidth / 4} label="APPROVED" value={harness.drawing.titleBlock?.approvedBy ?? ""} ariaLabel="도면 승인자" onCommit={(value) => onUpdateTitleBlock({ approvedBy: value })} />
+      <TitleBlockField x={0} width={titleWidth / 4} label="DATE" value={harness.drawing.titleBlock?.createdDate ?? ""} ariaLabel={t("도면 생성일")} onCommit={(value) => onUpdateTitleBlock({ createdDate: value })} />
+      <TitleBlockField x={titleWidth / 4} width={titleWidth / 4} label="DRAWN" value={harness.drawing.titleBlock?.createdBy ?? ""} ariaLabel={t("도면 작성자")} onCommit={(value) => onUpdateTitleBlock({ createdBy: value })} />
+      <TitleBlockField x={titleWidth / 2} width={titleWidth / 4} label="CHECKED" value={harness.drawing.titleBlock?.reviewedBy ?? ""} ariaLabel={t("도면 검토자")} onCommit={(value) => onUpdateTitleBlock({ reviewedBy: value })} />
+      <TitleBlockField x={titleWidth * 3 / 4} width={titleWidth / 4} label="APPROVED" value={harness.drawing.titleBlock?.approvedBy ?? ""} ariaLabel={t("도면 승인자")} onCommit={(value) => onUpdateTitleBlock({ approvedBy: value })} />
     </g>
   </g>;
 }
@@ -1611,3 +1629,16 @@ function mergeSelection(current: CanvasSelection, added: CanvasSelection): Canva
     cableRunIds: [...new Set([...current.cableRunIds, ...added.cableRunIds])],
   };
 }
+
+const MemoDrawingTemplate = memo(DrawingTemplate, (previous, next) => (
+  previous.sheet === next.sheet
+  && previous.projectNumber === next.projectNumber
+  && previous.projectName === next.projectName
+  && previous.harness.partNumber === next.harness.partNumber
+  && previous.harness.name === next.harness.name
+  && previous.harness.revision === next.harness.revision
+  && previous.harness.drawing.titleBlock === next.harness.drawing.titleBlock
+  && previous.onUpdateProjectMetadata === next.onUpdateProjectMetadata
+  && previous.onUpdateHarnessMetadata === next.onUpdateHarnessMetadata
+  && previous.onUpdateTitleBlock === next.onUpdateTitleBlock
+));
