@@ -23,7 +23,7 @@
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-dialog": "^2.7.2",
     "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-updater": "^2.10.1",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "dxf-parser": "^1.1.2",
     "fflate": "^0.8.4",
     "jspdf": "^4.2.1",
